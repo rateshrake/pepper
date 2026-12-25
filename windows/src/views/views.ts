@@ -1,85 +1,68 @@
-// Island views — DOM ports of IslandViewContent.swift. Paddings, font sizes,
-// colours and wording are copied from the Swift views so both platforms read
-// identically.
+// Island views — live coding-agent session Ticker, clickable FileDiff viewer,
+// Allow/Deny & Question cards, Active Agent Pills, Chat UI shell, Wardrobe, and quick Settings.
 
 import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
-import { Ticker } from "./ticker";
-import { State, type AgentTask } from "../core/state";
-import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
-import { createMiniBot, pruneMiniBots } from "../mochi/minibots";
-import { buildPrompt } from "./chat";
-import { buildChoose, buildUpload, buildUploading } from "./upload";
-import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
-import { highlightRow, listRows, openRow } from "./github";
-import { pillDefinition, sessionSubtitle } from "../core/pills";
-import {
-  PlanCard, buildPlanPill, claudePillVisible, codexPillVisible, planCardOpen, refreshCodexPlanUsage,
-} from "./usage";
-import { buildDiffCard } from "./diff";
-import { lastTextStep } from "../core/diff";
 import { Bridge } from "../core/bridge";
-import { buildRecap } from "./recap";
+import { State, type AgentTask } from "../core/state";
+import { pillDefinition } from "../core/pills";
+import {
+  WHATSAPP_GREEN,
+  WHATSAPP_PILL_ID,
+  WhatsAppDb,
+  categoryColor,
+  effectiveWaThreshold,
+  effectiveWaVisibleCategories,
+  isUnreadOrToday,
+  needsManualReview,
+  shortAge,
+  type ClassifiedMessage,
+  type WaCategory,
+  type WaChatThreadItem,
+} from "../core/whatsapp-db";
+import { refreshWhatsAppDb } from "../island/integrations";
+import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
+import { Ticker } from "./ticker";
+import { buildDiffCard } from "./diff";
+import { buildPrompt } from "./chat";
+import { buildVoice } from "./voice";
+import { lastTextStep } from "../core/diff";
+import { createMiniBot, pruneMiniBots } from "../mochi/minibots";
 import { buildWardrobe } from "./wardrobe";
-import { buildUpdate } from "./update";
-import { buildWhatsNew } from "./whatsnew";
-import { buildLaunch } from "./launch";
-import { buildSpotifyCard, buildSpotifyPill, type SpotifyPillHost } from "./spotify";
-import { SPOTIFY_ID } from "../core/spotify";
-import { buildWhatsAppCard } from "./whatsapp";
-import { WHATSAPP_ID } from "../core/whatsapp";
-import { MAIL_ID } from "../core/mail";
-import { buildMailCard } from "./mail";
 import type { Outfit, OutfitSelection } from "../mochi/wardrobe";
-import { language, t, tl, type Msg } from "../i18n/i18n";
+import { t, tl, type Msg } from "../i18n/i18n";
 import type { ViewCommand } from "../island/shortcuts";
 
 export interface ViewActions {
   setView(v: IslandViewName): void;
-  /** "Cancel" on a dropped file: forgets it and goes back home. */
-  cancelDrop(): void;
   collapse(): void;
-  /** Folds a waiting card to the compact island without answering it. */
   foldApproval(): void;
   setFocus(id: string): void;
   openTerminal(): void;
-  /** The ↗ button: opens whatever the focused pill points at. */
   openTarget(): void;
   openUrl(url: string): void;
   decide(d: "allow" | "deny"): void;
-  /** Answers the question Claude Code asked: question text → chosen label. */
   answer(answers: Record<string, string | string[]>): void;
-  /** Hands the pending request back to the terminal. */
   answerInTerminal(): void;
   toggleSound(): void;
   setVolume(v: number): void;
   setAutoClose(seconds: number): void;
-  openSettingsWindow(): void;
+  openSettingsWindow(page?: string): void;
+  openMusicPlayer(): void;
   blip(): void;
-  /** Wardrobe click: keeps the outfit ("auto" and "none" included). */
   chooseOutfit(selection: OutfitSelection): void;
-  /** Wardrobe hover: shows an outfit on Mochi without keeping it; null ends it. */
   previewOutfit(outfit: Outfit | null): void;
-  /** The island takes the keyboard (a text field in a card) or gives it back. */
   keyboard(on: boolean): void;
-  /** Something is being typed in a card: the island stays open until it is sent or cleared. */
   holdOpen(on: boolean): void;
-  /** A Claude Code session was started from the launch card: Mochi is pleased, the island folds. */
-  launched(): void;
 }
 
 export interface ViewHost {
   el: HTMLElement;
   sync(): void;
-  /** Called when the view becomes active, for views with a text field. */
   focus?(): void;
-  /** Called every frame while the view is on screen. True = needs another frame. */
   tick?(nowMs: number): boolean | void;
-  /** Ctrl+O / Ctrl+E while the view is on screen (island/shortcuts.ts). */
   command?(command: ViewCommand): void;
 }
-
-// ── Shared pieces ─────────────────────────────────────────────────────────────
 
 function card(wash: Wash, ...children: (Node | string)[]): HTMLElement {
   const el = h("div", { class: wash ? "card wash" : "card" }, ...children);
@@ -101,12 +84,9 @@ function btn(
   );
 }
 
-/** AgentWho — coloured dot + task name + grey label. */
 function agentWho(task: AgentTask | null, label: string): HTMLElement {
   const row = h("div", { class: "who-row" });
-  if (task) {
-    row.append(dot(task.color, 8), h("span", { class: "n", text: task.name }));
-  }
+  if (task) row.append(dot(task.color, 8), h("span", { class: "n", text: task.name }));
   row.append(h("span", { text: label }));
   return row;
 }
@@ -117,29 +97,40 @@ function stack(padLeft: number, padRight: number, ...children: Node[]): HTMLElem
   return el;
 }
 
+function sessionSubtitle(id: string): string {
+  const def = pillDefinition(id);
+  return def ? def.subtitle : "Agent";
+}
+
 // ── Header ────────────────────────────────────────────────────────────────────
 
 export function buildHeader(actions: ViewActions): ViewHost {
-  const tabHome = h("button", { class: "tab", title: tl("Overview"), onclick: () => go("overview") }, svg(ICONS.house, 17));
-  const tabChat = h("button", { class: "tab", title: tl("Ask"), onclick: () => go("prompt") }, svg(ICONS.bubbleRound, 19));
-  const tabDrop = h("button", { class: "tab", title: tl("Drop"), onclick: () => go("upload") }, svg(ICONS.plus, 16));
-  // A new Claude Code session, in a project, from here (Mac: the terminal tab).
-  const tabLaunch = h(
+  const tabHome = h("button", { class: "tab tab-home", title: tl("Overview"), onclick: () => go("overview") }, svg(ICONS.house, 16));
+  const tabChat = h("button", { class: "tab tab-chat", title: tl("Ask"), onclick: () => go("prompt") }, svg(ICONS.bubbleRound, 18));
+  const tabMusic = h(
     "button",
-    { class: "tab", title: tl("New Claude Code session"), onclick: () => go("launch") },
-    svg(ICONS.terminal, 17, { stroke: 1.7 }),
+    {
+      class: "tab tab-music",
+      title: tl("Music"),
+      onclick: () => {
+        actions.blip();
+        actions.openMusicPlayer();
+      },
+    },
+    svg(ICONS.musicNote, 16),
   );
 
   const gearBtn = h("button", { title: tl("Settings"), onclick: () => go("settings") }, svg(ICONS.gearLine, 18, { stroke: 1.6 }));
   const soundBtn = h("button", { title: tl("Mute"), onclick: () => actions.toggleSound() }, svg(ICONS.speakerLine, 18, { stroke: 1.6 }));
-  // Folds back to the compact island now, without waiting for the timer (the
-  // Mac's ✕). A card waiting for an answer keeps the island open: no ✕ then.
   const closeBtn = h("button", { class: "close", title: tl("Close"), onclick: () => actions.collapse() }, svg(ICONS.xmark, 17));
-  // Plan usage pills (off by default): before the gear, Claude first, as on the Mac.
-  const claudePill = buildPlanPill(false);
-  const codexPill = buildPlanPill(true);
-  const planPills = h("div", { class: "plan-pills" }, claudePill.el, codexPill.el);
-  let codexShown = false;
+  const micDot = h("button", {
+    class: "header-mic-dot",
+    title: tl("Voice listening — click to toggle"),
+    onclick: () => {
+      const next = !(State.voice.phase !== "off");
+      void Bridge.voiceSetEnabled(next);
+    },
+  }, dot("#22C55E", 7));
 
   function go(v: IslandViewName) {
     actions.blip();
@@ -149,10 +140,9 @@ export function buildHeader(actions: ViewActions): ViewHost {
   const el = h(
     "div",
     { id: "header" },
-    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch),
-    h("div", { class: "header-actions" }, planPills, gearBtn, soundBtn, closeBtn),
+    h("div", { class: "tabs" }, tabHome, tabChat, tabMusic),
+    h("div", { class: "header-actions" }, micDot, gearBtn, soundBtn, closeBtn),
   );
-  const headerActions = el.lastElementChild as HTMLElement;
 
   return {
     el,
@@ -160,312 +150,218 @@ export function buildHeader(actions: ViewActions): ViewHost {
       const v = State.view;
       tabHome.classList.toggle("on", v === "overview" || v === "empty");
       tabChat.classList.toggle("on", v === "prompt");
-      tabDrop.classList.toggle("on", v === "upload");
-      tabLaunch.classList.toggle("on", v === "launch");
       gearBtn.classList.toggle("on", v === "settings");
       clear(gearBtn);
       gearBtn.append(v === "settings" ? svg(ICONS.gearFill, 18) : svg(ICONS.gearLine, 18, { stroke: 1.6 }));
       clear(soundBtn);
       soundBtn.append(svg(State.settings.soundEnabled ? ICONS.speakerLine : ICONS.speakerSlashLine, 18, { stroke: 1.6 }));
       closeBtn.style.display = State.pendingApproval ? "none" : "";
-      syncPlanPills();
+      const voicePhase = State.voice.phase;
+      micDot.style.display = voicePhase === "off" ? "none" : "inline-flex";
+      micDot.classList.toggle("is-listening", voicePhase === "listening");
+      micDot.classList.toggle("is-error", voicePhase === "error");
       el.style.opacity = v === "confused" ? "0" : "1";
     },
   };
-
-  function syncPlanPills() {
-    const claudeOn = claudePillVisible();
-    const codexOn = codexPillVisible();
-    claudePill.el.style.display = claudeOn ? "" : "none";
-    codexPill.el.style.display = codexOn ? "" : "none";
-    planPills.classList.toggle("on", claudeOn || codexOn);
-    // Both pills: the right side tightens so it still clears the screen edge.
-    headerActions.classList.toggle("both-plans", claudeOn && codexOn);
-    if (claudeOn) claudePill.sync();
-    if (codexOn) codexPill.sync();
-    // Codex is asked when its pill comes into view (stale answers only).
-    const shown = codexOn && State.mode === "expanded";
-    if (shown && !codexShown) refreshCodexPlanUsage();
-    codexShown = shown;
-  }
 }
 
-// ── Overview ──────────────────────────────────────────────────────────────────
+// ── Idle Agent Card ───────────────────────────────────────────────────────────
 
-function buildOverview(actions: ViewActions): ViewHost {
-  /** The diff open in the left card (a FileDiff id), as activeDiffId on macOS. */
-  let activeDiffId: number | null = null;
-  const closeDiff = () => {
-    if (activeDiffId == null) return;
-    activeDiffId = null;
-    State.notify();
-  };
-  const ticker = new Ticker((diffId) => {
+interface WhatsAppOverviewHandlers {
+  activeRightMsgId: number | null;
+  activeRightKind: "reply" | "classify" | null;
+  threshold: number;
+  visibleCategories: WaCategory[];
+  onSelectMsg: (msg: ClassifiedMessage) => void;
+  onClassify: (msg: ClassifiedMessage) => void;
+}
+
+function buildWhatsAppOverviewCard(
+  task: AgentTask,
+  actions: ViewActions,
+  wa: WhatsAppOverviewHandlers,
+): HTMLElement {
+  const snap = WhatsAppDb.snapshot;
+  const stats = snap?.stats;
+  const activeCat = WhatsAppDb.filter;
+
+  const setCat = (cat: WaCategory) => {
     actions.blip();
-    activeDiffId = diffId;
-    State.notify();
-  });
-  const who = h("div", { class: "who" });
-  const tickerBody = h("div", { class: "card-body" }, who, ticker.el);
-  const leftBody = h("div", { class: "left-body" });
-  const jump = h(
-    "button",
-    { class: "icon-btn jump", title: tl("Open"), onclick: () => actions.openTarget() },
-    svg(ICONS.arrowUpRight, 12),
-  );
-  const left = card(null, leftBody, jump);
-  const pills = h("div", { class: "pills" });
-  const right = card(null, pills);
-  // Opened from a plan pill in the header: stands in for the left card.
-  const plan = new PlanCard();
-  let planTimer: number | null = null;
-  // Spotify's card and pill are kept and updated in place: the progress bar
-  // runs on, and a slider being dragged must not be rebuilt under the pointer.
-  const spotifyCard = buildSpotifyCard();
-  let spotifyPill: SpotifyPillHost | null = null;
-  // WhatsApp's card too: its reply field keeps the draft and the keyboard while messages arrive.
-  // Mail's card too (classic Outlook): the search field keeps its text and the keyboard.
-  const mailCard = buildMailCard({ keyboard: (on) => actions.keyboard(on) });
-  const whatsappCard = buildWhatsAppCard({
-    openSettings: () => actions.openSettingsWindow(),
-    keyboard: (on) => actions.keyboard(on),
-    holdOpen: (on) => actions.holdOpen(on),
-  });
-
-  const el = h("div", { class: "view overview" },
-    h("div", { class: "left" }, left),
-    h("div", { class: "right" }, right),
-  );
-
-  let pillIds = "";
-  let detailOpen = false;
-  let lastFocus: string | null = null;
-  let mode: "ticker" | "card" | "plan" | "diff" | "spotify" | "whatsapp" | "mail" | null = null;
-  let cardKey = "";
-  /** The list row highlighted at the last sync, to scroll only when it moves. */
-  let shownSelection: number | null = null;
-
-  // Leaving the overview or folding the island closes the diff, as on macOS.
-  State.subscribe(() => {
-    if (activeDiffId != null && (State.view !== "overview" || State.mode !== "expanded")) {
-      activeDiffId = null;
-    }
-  });
-  // Escape steps back out of the diff before it closes the island.
-  window.addEventListener(
-    "keydown",
-    (e) => {
-      if (e.key !== "Escape" || activeDiffId == null || State.view !== "overview") return;
-      e.stopImmediatePropagation();
-      closeDiff();
-    },
-    true,
-  );
-
-  const hooks: IntegrationCardHooks = {
-    get detailOpen() {
-      return detailOpen;
-    },
-    openDetail() {
-      detailOpen = true;
-      cardKey = "";
-      State.notify();
-    },
-    closeDetail() {
-      detailOpen = false;
-      cardKey = "";
-      State.notify();
-    },
-    openSettings: () => actions.openSettingsWindow(),
+    WhatsAppDb.filter = cat;
+    void refreshWhatsAppDb();
   };
 
-  /** The countdowns move every 30 s while a card is open, and only then. */
-  function syncPlanTimer(open: boolean) {
-    const stop = () => {
-      if (planTimer != null) window.clearInterval(planTimer);
-      planTimer = null;
-    };
-    if (!open) return stop();
-    if (planTimer != null) return;
-    planTimer = window.setInterval(() => {
-      if (planCardOpen() && State.mode === "expanded") State.notify();
-      else stop();
-    }, 30_000);
+  const tab = (id: WaCategory, label: string, count?: number, color?: string) => {
+    const cls = id === activeCat ? "wa-ov-tab on" : "wa-ov-tab";
+    const el = h("button", { class: cls, onclick: () => setCat(id) },
+      color ? dot(color, 5) : null,
+      h("span", { text: label }),
+      count != null && count > 0 ? h("span", { class: "wa-ov-cnt", text: String(count) }) : null,
+    );
+    return el;
+  };
+
+  const unreadTag = stats && stats.unreadMessages > 0
+    ? h("span", { class: "wa-ov-unread", text: `${stats.unreadMessages} unread` })
+    : h("span", { class: "wa-ov-sub", text: snap?.dbExists ? `${stats?.totalMessages ?? 0} msgs` : t("DB missing") });
+
+  const refreshBtn = h("button", {
+    class: "link-btn",
+    style: "color:#8e939c;margin-left:auto;font-size:10px",
+    text: t("Refresh"),
+    onclick: () => { actions.blip(); void refreshWhatsAppDb(); },
+  });
+  const settingsBtn = h("button", {
+    class: "link-btn",
+    style: "color:#8e939c;font-size:10px",
+    text: t("Setup"),
+    onclick: () => { actions.blip(); actions.openSettingsWindow("whatsapp"); },
+  });
+
+  const head = h("div", { class: "int-head" }, dot(task.color || WHATSAPP_GREEN, 7), h("b", { text: "WhatsApp" }), unreadTag, refreshBtn, settingsBtn);
+
+  const tabDefs: Record<WaCategory, () => HTMLElement> = {
+    all: () => tab("all", "All", stats?.unreadMessages),
+    attention: () => tab("attention", "Work", stats?.attentionUnread, "#F5A524"),
+    free: () => tab("free", "Friends", stats?.freeUnread, "#25D366"),
+    spam: () => tab("spam", "Spam", stats?.spamUnread, "#F4505E"),
+  };
+  const tabs = h(
+    "div",
+    { class: "wa-ov-tabs" },
+    ...wa.visibleCategories.map((id) => tabDefs[id]()),
+  );
+
+  const visibleMessages = snap ? snap.messages.filter(isUnreadOrToday) : [];
+  const list = h("div", { class: "wa-ov-list" });
+  if (!snap) {
+    list.append(h("div", { class: "wa-ov-empty", text: t("Loading classified messages…") }));
+  } else if (!snap.dbExists) {
+    list.append(h("div", { class: "wa-ov-empty", text: t("whatsapp.db not found. Start the webhook server to classify messages.") }));
+  } else if (visibleMessages.length === 0) {
+    list.append(h("div", { class: "wa-ov-empty", text: t("No messages in this category.") }));
+  } else {
+    for (const msg of visibleMessages.slice(0, 12)) {
+      const sender = msg.displayName || msg.chatName || msg.whatsappSenderId.split("@")[0] || "WhatsApp";
+      const isReplying = wa.activeRightMsgId === msg.id && wa.activeRightKind === "reply";
+      const isClassifying = wa.activeRightMsgId === msg.id && wa.activeRightKind === "classify";
+      const lowConf = needsManualReview(msg, wa.threshold);
+
+      const rowCls = [
+        "wa-ov-row",
+        msg.isRead ? "read" : "",
+        isReplying ? "replying" : "",
+        isClassifying ? "classifying" : "",
+      ].filter(Boolean).join(" ");
+
+      const reviewBadge = lowConf
+        ? h("span", {
+            class: "wa-ov-review-badge",
+            role: "button",
+            title: t("Low confidence ({pct}%) — click to classify & train", {
+              pct: msg.confidence != null ? Math.round(msg.confidence * 100) : "?",
+            }),
+            text: msg.confidence != null ? `? ${Math.round(msg.confidence * 100)}%` : "?",
+            onclick: (e: Event) => {
+              e.stopPropagation();
+              actions.blip();
+              wa.onClassify(msg);
+            },
+          })
+        : null;
+
+      const row = h("button", {
+        class: rowCls,
+        title: `${sender} · ${msg.predictedLabel}${msg.confidence != null ? ` (${Math.round(msg.confidence * 100)}%)` : ""}`,
+        onclick: () => {
+          actions.blip();
+          wa.onSelectMsg(msg);
+        },
+      },
+      dot(categoryColor(msg.uiCategory), 6),
+      h("span", { class: "wa-ov-sender", text: sender }),
+      h("span", { class: "wa-ov-msg", text: msg.messageText || "…" }),
+      h(
+        "span",
+        { class: "wa-ov-meta" },
+        reviewBadge,
+        msg.replyCount > 0 ? h("span", { class: "wa-ov-replied", text: "✓", title: t("Replied") }) : null,
+        h("span", { class: "wa-ov-age", text: shortAge(msg.createdAt) }),
+      ),
+      );
+      list.append(row);
+    }
   }
 
-  return {
-    el,
-    tick(nowMs: number) {
-      if (mode !== "ticker") return false;
-      ticker.tick(nowMs);
-      return ticker.animating;
-    },
-    command(command) {
-      if (command === "openSelection") {
-        // Ctrl+O: what a click on the highlighted row does.
-        if (mode !== "card" || State.cardSelection == null) return;
-        openRow(listRows(leftBody)[State.cardSelection]);
-        return;
-      }
-      // Ctrl+E (⌘E, islandToggleDiff): closes the diff that is open, else
-      // opens the focused pill's latest edit.
-      if (activeDiffId != null) {
-        closeDiff();
-        return;
-      }
-      const task = State.focusTask;
-      const diffs = task ? State.sessionDiffs.get(task.id) : undefined;
-      const last = diffs?.[diffs.length - 1];
-      if (last?.id == null) return;
-      activeDiffId = last.id;
-      State.notify();
-    },
-    sync() {
-      const task = State.focusTask;
-      if (task?.id !== lastFocus) {
-        lastFocus = task?.id ?? null;
-        detailOpen = false;
-        activeDiffId = null;
-        cardKey = "";
-        mode = null;
-      }
-
-      // A workspace or agent pill with a live session keeps the ticker; every
-      // other pill shows its own card, exactly like IntegrationCardView.
-      const sessionActive = task != null && hasSessionTicker(task);
-
-      const planOpen = planCardOpen();
-      if (mode === "plan" && !planOpen) {
-        mode = null;
-        cardKey = "";
-      }
-      syncPlanTimer(planOpen);
-
-      // A diff that has since been dropped (cap, expiry, session end) just closes.
-      const diff = task && activeDiffId != null ? State.findDiff(task.id, activeDiffId) : null;
-      if (!diff) activeDiffId = null;
-
-      if (planOpen) {
-        if (mode !== "plan") {
-          clear(leftBody);
-          leftBody.append(plan.el);
-          mode = "plan";
-        }
-        plan.sync();
-      } else if (task && diff) {
-        const key = `diff~${task.id}~${diff.id}`;
-        if (key !== cardKey) {
-          cardKey = key;
-          mode = "diff";
-          clear(leftBody);
-          leftBody.append(buildDiffCard(diff, {
-            dismiss: () => {
-              actions.blip();
-              closeDiff();
-            },
-            open: (path) => void Bridge.openFileInVSCode(path),
-          }));
-        }
-      } else if (task && sessionActive) {
-        if (mode !== "ticker") {
-          clear(leftBody);
-          leftBody.append(tickerBody);
-          mode = "ticker";
-          cardKey = "";
-        }
-        clear(who);
-        // The agent's name is already the pill's: the label says what kind of
-        // pill it is, as on the Mac (PillDefinition.sessionSubtitle).
-        who.append(
-          dot(task.color, 7),
-          h("span", { class: "name", text: task.name }),
-          h("span", { class: "tool", text: t(sessionSubtitle(task.id)) }),
-        );
-        if (task.steps.length > 1) {
-          who.append(h("span", {
-            class: "count",
-            text: `${Math.min(task.stepIndex + 1, task.steps.length)}/${task.steps.length}`,
-          }));
-        }
-        ticker.sync(task);
-      } else if (task && task.id === SPOTIFY_ID) {
-        // Its own card for every state: playing, idle, not installed.
-        if (mode !== "spotify") {
-          clear(leftBody);
-          leftBody.append(spotifyCard.el);
-          mode = "spotify";
-          cardKey = "";
-        }
-        spotifyCard.sync();
-      } else if (task && task.id === MAIL_ID) {
-        if (mode !== "mail") {
-          clear(leftBody);
-          leftBody.append(mailCard.el);
-          mode = "mail";
-          cardKey = "";
-        }
-        mailCard.sync();
-      } else if (task && task.id === WHATSAPP_ID) {
-        // Its own card in every state: not linked, no message, conversations, one open.
-        if (mode !== "whatsapp") {
-          clear(leftBody);
-          leftBody.append(whatsappCard.el);
-          mode = "whatsapp";
-          cardKey = "";
-        }
-        whatsappCard.sync();
-      } else if (task) {
-        const info = State.integrations[task.id];
-        const key = [
-          language(), task.id, task.color, detailOpen, task.state, task.steps.join("|"),
-          info?.loaded, info?.error, info?.configured,
-          JSON.stringify(info?.data ?? {}),
-        ].join("~");
-        if (key !== cardKey) {
-          cardKey = key;
-          mode = "card";
-          clear(leftBody);
-          leftBody.append(renderIntegrationCard(task, hooks));
-        }
-      }
-
-      jump.style.display = detailOpen || mode === "plan" || mode === "diff" ? "none" : "";
-
-      // Ctrl+↓ Ctrl+↑ walk the open GitHub list (cardItemCount / cardSelection).
-      const rows = mode === "card" ? listRows(leftBody) : [];
-      State.cardItemCount = rows.length;
-      if (State.cardSelection != null && State.cardSelection >= rows.length) State.cardSelection = null;
-      highlightRow(rows, State.cardSelection, State.cardSelection !== shownSelection);
-      shownSelection = State.cardSelection;
-
-      const others = State.otherTasks.slice(0, 4);
-      const pillKey = others.map((t) => `${t.id}:${t.color}:${t.pillBadge ?? ""}`).join("|");
-      if (pillKey !== pillIds) {
-        pillIds = pillKey;
-        clear(pills);
-        spotifyPill = null;
-        for (const t of others) {
-          if (t.id === SPOTIFY_ID) {
-            spotifyPill = buildSpotifyPill(t, () => actions.setFocus(t.id));
-            pills.append(spotifyPill.el);
-          } else {
-            pills.append(buildPill(t, actions));
-          }
-        }
-        pruneMiniBots();
-      }
-      spotifyPill?.sync();
-    },
-  };
+  return h("div", { class: "int-card wa-ov-card" }, head, tabs, list);
 }
 
-/**
- * IntegrationCardView.agentSessionActive: a workspace tool or an agent — or
- * any other tagged agent — with something going on.
- */
+function buildIdleAgentCard(task: AgentTask, actions: ViewActions): HTMLElement {
+  const info = State.integrations[task.id];
+  const def = pillDefinition(task.id);
+  const isService = def?.category === "service";
+  const configured = info?.configured ?? false;
+  const label = isService
+    ? t("Ready to integrate")
+    : def?.connect.kind === "none"
+      ? t("Ready · no setup needed")
+      : configured
+        ? t("Hooks installed")
+        : t("Hooks not installed");
+  const statusColor = isService
+    ? "#F5A524"
+    : def?.connect.kind === "none" || configured ? "#22C55E" : "#F4505E";
+
+  const actionRow = h("div", { class: "int-actions" });
+  if (task.id === "integration_claude") {
+    actionRow.append(
+      h("button", {
+        class: "link-btn",
+        style: `color:${task.color}cc`,
+        text: t("Open Visual Studio Code"),
+        onclick: () => void Bridge.openInVSCode(task.sessionCwd ?? null),
+      }),
+    );
+  } else if (task.id === "agent_claude-desktop") {
+    actionRow.append(
+      h("button", {
+        class: "link-btn",
+        style: `color:${task.color}d9`,
+        text: t("Open Claude"),
+        onclick: () => void Bridge.openClaudeDesktop(),
+      }),
+    );
+  }
+  if (!configured && def?.connect.kind === "hooks") {
+    actionRow.append(
+      h("button", {
+        class: "link-btn",
+        style: "color:#8e939c",
+        text: t("Configure hooks…"),
+        onclick: () => actions.openSettingsWindow("agents"),
+      }),
+    );
+  }
+
+  const hint = isService
+    ? t("Service pill enabled. Next step: connect its API / MCP backend.")
+    : configured
+      ? t("Waiting for hook events (PreToolUse, edits, approvals)…")
+      : t("Install hooks in Settings → Agents & Hooks.");
+
+  return h(
+    "div",
+    { class: "int-card" },
+    h("div", { class: "int-head" }, dot(task.color, 7), h("b", { text: task.name }), h("span", { text: t(sessionSubtitle(task.id)) })),
+    h("div", { class: "int-row" }, dot(statusColor, 6), h("span", { style: `color:${statusColor}`, text: label })),
+    h("div", { class: "sub", style: "opacity:0.7;font-size:11px;margin-top:2px", text: hint }),
+    actionRow,
+  );
+}
+
+// ── Overview (Live Session Ticker + Agent Pills) ──────────────────────────────
+
 export function hasSessionTicker(task: AgentTask): boolean {
-  // A pill made for an agent's session (Gemini CLI, Codex… not declared) only
-  // exists while that session does: it keeps the ticker from the first event.
   if (task.source === "agent" && !task.isIntegration) return true;
   const category = pillDefinition(task.id)?.category;
   const isSession = category === "workspace" || category === "agent" ||
@@ -474,7 +370,7 @@ export function hasSessionTicker(task: AgentTask): boolean {
 }
 
 function buildPill(task: AgentTask, actions: ViewActions): HTMLElement {
-  const label = task.id === "integration_claude" ? pillDefinition(task.id)!.name : task.name;
+  const label = task.id === "integration_claude" ? (pillDefinition(task.id)?.name ?? task.name) : task.name;
   const canvas = createMiniBot(task, 24);
   const pill = h(
     "div",
@@ -515,6 +411,575 @@ function lighten(hex: string, amount: number): string {
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
+function buildWhatsAppReplyPanel(
+  msg: ClassifiedMessage,
+  actions: ViewActions,
+  threshold: number,
+  onClassify: () => void,
+  onClose: () => void,
+): { el: HTMLElement; focus: () => void; cleanup: () => void } {
+  const sender = msg.chatName || msg.displayName || msg.whatsappSenderId.split("@")[0] || "WhatsApp";
+  const lowConf = needsManualReview(msg, threshold);
+  let sending = false;
+  let disposed = false;
+  let statusTimer: number | null = null;
+
+  const statusEl = h("div", { class: "wa-reply-status" });
+  const threadEl = h("div", { class: "wa-chat-thread" });
+
+  const renderThread = (items: WaChatThreadItem[]) => {
+    clear(threadEl);
+    for (const item of items) {
+      const isOut = item.direction === "out";
+      const isFocused = !isOut && item.messageId === msg.id;
+      const bubbleCls = [
+        "wa-chat-bubble",
+        isOut ? "out" : "in",
+        isFocused ? "focus" : "",
+      ].filter(Boolean).join(" ");
+
+      const showSender = msg.chatType === "group" && !isOut && item.senderName;
+      const metaText = isOut
+        ? `${shortAge(item.createdAt)}${item.sendStatus === "sent" ? " ✓" : item.sendStatus === "failed" ? " !" : ""}`
+        : shortAge(item.createdAt);
+
+      threadEl.append(
+        h(
+          "div",
+          { class: bubbleCls },
+          showSender ? h("div", { class: "wa-chat-who", text: item.senderName }) : null,
+          h("div", { class: "wa-chat-text", text: item.text || "…" }),
+          h("div", { class: "wa-chat-meta", text: metaText }),
+        ),
+      );
+    }
+    requestAnimationFrame(() => {
+      if (!disposed) threadEl.scrollTop = threadEl.scrollHeight;
+    });
+  };
+
+  renderThread([
+    {
+      id: `m:${msg.id}`,
+      messageId: msg.id,
+      direction: "in",
+      senderName: sender,
+      text: msg.messageText || "…",
+      createdAt: msg.createdAt,
+      isRead: msg.isRead,
+      sendStatus: null,
+    },
+  ]);
+
+  const loadThread = async () => {
+    const items = await Bridge.wahaDbChatThread(msg.waChatId, 30);
+    if (!disposed && Array.isArray(items) && items.length > 0) {
+      renderThread(items);
+    }
+  };
+  void loadThread();
+
+  const input = h("input", {
+    class: "wa-reply-input",
+    type: "text",
+    placeholder: t("Type a reply…"),
+    autocomplete: "off",
+    spellcheck: "false",
+  }) as HTMLInputElement;
+
+  const sendBtn = h("button", {
+    class: "wa-reply-send",
+    type: "submit",
+    text: t("Send"),
+    disabled: true,
+  }) as HTMLButtonElement;
+
+  const syncBtn = () => {
+    sendBtn.disabled = sending || input.value.trim().length === 0;
+  };
+
+  input.addEventListener("input", () => {
+    if (statusEl.classList.contains("err")) {
+      statusEl.textContent = "";
+      statusEl.className = "wa-reply-status";
+    }
+    syncBtn();
+  });
+
+  input.addEventListener("focus", () => actions.keyboard(true));
+
+  const submit = async () => {
+    const text = input.value.trim();
+    if (!text || sending) return;
+    sending = true;
+    input.disabled = true;
+    sendBtn.disabled = true;
+    sendBtn.textContent = "…";
+    statusEl.textContent = "";
+    statusEl.className = "wa-reply-status";
+    actions.blip();
+
+    try {
+      const res = await Bridge.wahaDbReply(msg.id, text, "user");
+      if (res?.ok) {
+        input.value = "";
+        sending = false;
+        input.disabled = false;
+        sendBtn.textContent = t("Send");
+        syncBtn();
+        statusEl.textContent = t("Sent ✓");
+        statusEl.className = "wa-reply-status ok";
+        void loadThread();
+        void refreshWhatsAppDb();
+        if (statusTimer != null) window.clearTimeout(statusTimer);
+        statusTimer = window.setTimeout(() => {
+          statusTimer = null;
+          if (!disposed && statusEl.classList.contains("ok")) {
+            statusEl.textContent = "";
+            statusEl.className = "wa-reply-status";
+          }
+        }, 1600);
+        input.focus();
+      } else {
+        throw new Error(res?.error || t("Could not send reply"));
+      }
+    } catch (err) {
+      sending = false;
+      input.disabled = false;
+      sendBtn.textContent = t("Send");
+      syncBtn();
+      statusEl.textContent = err instanceof Error ? err.message : String(err);
+      statusEl.className = "wa-reply-status err";
+      input.focus();
+    }
+  };
+
+  const form = h(
+    "form",
+    {
+      class: "wa-reply-form",
+      onsubmit: (e: Event) => {
+        e.preventDefault();
+        void submit();
+      },
+    },
+    input,
+    sendBtn,
+  );
+
+  const readBtn = !msg.isRead
+    ? (h("button", {
+        class: "wa-head-btn",
+        type: "button",
+        title: t("Mark as read"),
+        text: t("Mark as read"),
+        onclick: () => {
+          actions.blip();
+          readBtn!.remove();
+          void Bridge.wahaDbMarkRead(msg.id, true).then(() => refreshWhatsAppDb());
+        },
+      }) as HTMLButtonElement)
+    : null;
+
+  const classifyBtn = lowConf
+    ? h("button", {
+        class: "wa-head-btn warn",
+        type: "button",
+        title: t("Classify"),
+        text: t("Classify"),
+        onclick: () => {
+          actions.blip();
+          onClassify();
+        },
+      })
+    : null;
+
+  const closeBtn = h("button", {
+    class: "wa-reply-close",
+    type: "button",
+    title: t("Back to tools"),
+    text: "×",
+    onclick: () => {
+      actions.blip();
+      onClose();
+    },
+  });
+
+  const head = h(
+    "div",
+    { class: "wa-reply-head" },
+    dot(categoryColor(msg.uiCategory), 6),
+    h("span", { class: "wa-reply-sender", text: sender }),
+    h("span", { class: "wa-reply-age", text: shortAge(msg.createdAt) }),
+    classifyBtn,
+    readBtn,
+    closeBtn,
+  );
+
+  const el = h("div", { class: "wa-reply-panel" }, head, threadEl, statusEl, form);
+
+  return {
+    el,
+    focus: () => {
+      requestAnimationFrame(() => input.focus());
+    },
+    cleanup: () => {
+      disposed = true;
+      if (statusTimer != null) {
+        window.clearTimeout(statusTimer);
+        statusTimer = null;
+      }
+    },
+  };
+}
+
+function buildWhatsAppClassifyPanel(
+  msg: ClassifiedMessage,
+  actions: ViewActions,
+  onClose: () => void,
+): { el: HTMLElement; focus: () => void; cleanup: () => void } {
+  const sender = msg.displayName || msg.chatName || msg.whatsappSenderId.split("@")[0] || "WhatsApp";
+  const pct = msg.confidence != null ? `${Math.round(msg.confidence * 100)}%` : "Review";
+  let saving = false;
+  let closeTimer: number | null = null;
+
+  const statusEl = h("div", { class: "wa-reply-status" });
+  const labelButtons: HTMLButtonElement[] = [];
+
+  const choose = async (label: "work" | "friends" | "spam", display: string) => {
+    if (saving) return;
+    saving = true;
+    for (const b of labelButtons) b.disabled = true;
+    statusEl.textContent = t("Learning…");
+    statusEl.className = "wa-reply-status ok";
+    actions.blip();
+
+    try {
+      const ok = await Bridge.wahaDbReclassify(msg.id, label);
+      if (!ok) throw new Error(t("Could not update label"));
+      statusEl.textContent = t("Learned: {label} ✓", { label: display });
+      statusEl.className = "wa-reply-status ok";
+      void refreshWhatsAppDb();
+      closeTimer = window.setTimeout(() => {
+        closeTimer = null;
+        onClose();
+      }, 750);
+    } catch (err) {
+      saving = false;
+      for (const b of labelButtons) b.disabled = false;
+      statusEl.textContent = err instanceof Error ? err.message : String(err);
+      statusEl.className = "wa-reply-status err";
+    }
+  };
+
+  const makeBtn = (label: "work" | "friends" | "spam", display: string, color: string, cls: string) => {
+    const btn = h(
+      "button",
+      {
+        class: `wa-cls-btn ${cls}`,
+        type: "button",
+        onclick: () => void choose(label, display),
+      },
+      dot(color, 5),
+      h("span", { text: display }),
+    ) as HTMLButtonElement;
+    labelButtons.push(btn);
+    return btn;
+  };
+
+  const closeBtn = h("button", {
+    class: "wa-reply-close",
+    type: "button",
+    title: t("Back to tools"),
+    text: "×",
+    onclick: () => {
+      actions.blip();
+      onClose();
+    },
+  });
+
+  const head = h(
+    "div",
+    { class: "wa-reply-head" },
+    dot("#F5A524", 6),
+    h("span", { class: "wa-reply-sender", text: sender }),
+    h("span", { class: "wa-cls-conf", text: pct }),
+    closeBtn,
+  );
+
+  const quote = h("div", {
+    class: "wa-reply-quote classify",
+    text: msg.messageText || "…",
+  });
+
+  const actionsBar = h(
+    "div",
+    { class: "wa-cls-btns" },
+    makeBtn("work", t("Work"), "#F5A524", "work"),
+    makeBtn("friends", t("Friends"), "#25D366", "friends"),
+    makeBtn("spam", t("Spam"), "#F4505E", "spam"),
+  );
+
+  const el = h("div", { class: "wa-reply-panel" }, head, quote, statusEl, actionsBar);
+
+  return {
+    el,
+    focus: () => {},
+    cleanup: () => {
+      if (closeTimer != null) {
+        window.clearTimeout(closeTimer);
+        closeTimer = null;
+      }
+    },
+  };
+}
+
+function buildOverview(actions: ViewActions): ViewHost {
+  let activeDiffId: number | null = null;
+  let waRightPanel: { kind: "reply" | "classify"; msg: ClassifiedMessage } | null = null;
+  let activeRightHost: { key: string; cleanup: () => void } | null = null;
+
+  const closeDiff = () => {
+    if (activeDiffId == null) return;
+    activeDiffId = null;
+    State.notify();
+  };
+
+  const closeWaRight = (notify = true) => {
+    const hadPanel = waRightPanel != null || activeRightHost != null;
+    if (activeRightHost) {
+      activeRightHost.cleanup();
+      activeRightHost = null;
+    }
+    waRightPanel = null;
+    if (hadPanel) {
+      actions.keyboard(false);
+      actions.holdOpen(false);
+      if (notify) State.notify();
+    }
+  };
+
+  const openWaRight = (kind: "reply" | "classify", msg: ClassifiedMessage) => {
+    waRightPanel = { kind, msg };
+    actions.holdOpen(true);
+    actions.keyboard(kind === "reply");
+    State.notify();
+  };
+
+  const ticker = new Ticker((diffId) => {
+    actions.blip();
+    activeDiffId = diffId;
+    State.notify();
+  });
+  const who = h("div", { class: "who" });
+  const tickerBody = h("div", { class: "card-body" }, who, ticker.el);
+  const leftBody = h("div", { class: "left-body" });
+  const jump = h(
+    "button",
+    { class: "icon-btn jump", title: tl("Open"), onclick: () => actions.openTarget() },
+    svg(ICONS.arrowUpRight, 12),
+  );
+  const left = card(null, leftBody, jump);
+  const pills = h("div", { class: "pills" });
+  const replySlot = h("div", { class: "wa-reply-slot" });
+  replySlot.style.display = "none";
+  const right = card(null, pills, replySlot);
+
+  const el = h("div", { class: "view overview" },
+    h("div", { class: "left" }, left),
+    h("div", { class: "right" }, right),
+  );
+
+  let pillIds = "";
+  let lastFocus: string | null = null;
+  let mode: "ticker" | "card" | "diff" | null = null;
+  let cardKey = "";
+
+  State.subscribe(() => {
+    if (State.view !== "overview" || State.mode !== "expanded") {
+      if (activeDiffId != null) activeDiffId = null;
+      if (waRightPanel != null) closeWaRight(false);
+    }
+  });
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key !== "Escape" || State.view !== "overview") return;
+      if (activeDiffId != null) {
+        e.stopImmediatePropagation();
+        closeDiff();
+        return;
+      }
+      if (waRightPanel != null) {
+        e.stopImmediatePropagation();
+        closeWaRight();
+        return;
+      }
+    },
+    true,
+  );
+
+  return {
+    el,
+    tick(nowMs: number) {
+      if (mode !== "ticker") return false;
+      ticker.tick(nowMs);
+      return ticker.animating;
+    },
+    command(command) {
+      if (command !== "toggleDiff") return;
+      if (activeDiffId != null) {
+        closeDiff();
+        return;
+      }
+      const task = State.focusTask;
+      const diffs = task ? State.sessionDiffs.get(task.id) : undefined;
+      const last = diffs?.[diffs.length - 1];
+      if (last?.id == null) return;
+      activeDiffId = last.id;
+      State.notify();
+    },
+    sync() {
+      const task = State.focusTask;
+      if (task?.id !== lastFocus) {
+        lastFocus = task?.id ?? null;
+        activeDiffId = null;
+        closeWaRight(false);
+        cardKey = "";
+        mode = null;
+      }
+
+      const sessionActive = task != null && hasSessionTicker(task);
+      const diff = task && activeDiffId != null ? State.findDiff(task.id, activeDiffId) : null;
+      if (!diff) activeDiffId = null;
+
+      if (task && diff) {
+        const key = `diff~${task.id}~${diff.id}`;
+        if (key !== cardKey) {
+          cardKey = key;
+          mode = "diff";
+          clear(leftBody);
+          leftBody.append(buildDiffCard(diff, {
+            dismiss: () => {
+              actions.blip();
+              closeDiff();
+            },
+            open: (path) => void Bridge.openFileInVSCode(path),
+          }));
+        }
+      } else if (task && sessionActive) {
+        if (mode !== "ticker") {
+          clear(leftBody);
+          leftBody.append(tickerBody);
+          mode = "ticker";
+          cardKey = "";
+        }
+        clear(who);
+        who.append(
+          dot(task.color, 7),
+          h("span", { class: "name", text: task.name }),
+          h("span", { class: "tool", text: t(sessionSubtitle(task.id)) }),
+        );
+        if (task.steps.length > 1) {
+          who.append(h("span", {
+            class: "count",
+            text: `${Math.min(task.stepIndex + 1, task.steps.length)}/${task.steps.length}`,
+          }));
+        }
+        ticker.sync(task);
+      } else if (task && task.id === WHATSAPP_PILL_ID) {
+        const threshold = effectiveWaThreshold(State.settings.waConfidenceThreshold);
+        const visibleCategories = effectiveWaVisibleCategories(State.settings.waVisibleCategories);
+        if (!visibleCategories.includes(WhatsAppDb.filter)) {
+          WhatsAppDb.filter = visibleCategories[0];
+          void refreshWhatsAppDb();
+        }
+        const snap = WhatsAppDb.snapshot;
+        const visible = snap ? snap.messages.filter(isUnreadOrToday) : [];
+        const rightSig = waRightPanel ? `${waRightPanel.kind}:${waRightPanel.msg.id}` : "";
+        const sig = snap
+          ? `${snap.dbExists}~${WhatsAppDb.filter}~${threshold}~${visibleCategories.join(",")}~${rightSig}~${snap.stats.totalMessages}~${snap.stats.unreadMessages}~${visible.map((m) => `${m.id}:${m.isRead}:${m.replyCount}:${m.predictedLabel}:${m.confidence ?? ""}`).join(",")}`
+          : `loading~${WhatsAppDb.filter}~${visibleCategories.join(",")}`;
+        const key = `wa~${sig}`;
+        if (key !== cardKey) {
+          cardKey = key;
+          mode = "card";
+          clear(leftBody);
+          leftBody.append(buildWhatsAppOverviewCard(task, actions, {
+            activeRightMsgId: waRightPanel?.msg.id ?? null,
+            activeRightKind: waRightPanel?.kind ?? null,
+            threshold,
+            visibleCategories,
+            onSelectMsg: (msg) => {
+              if (waRightPanel?.kind === "reply" && waRightPanel.msg.id === msg.id) {
+                closeWaRight();
+              } else {
+                openWaRight("reply", msg);
+              }
+            },
+            onClassify: (msg) => {
+              openWaRight("classify", msg);
+            },
+          }));
+        }
+      } else if (task) {
+        const info = State.integrations[task.id];
+        const key = `idle~${task.id}~${task.color}~${info?.configured ?? false}`;
+        if (key !== cardKey) {
+          cardKey = key;
+          mode = "card";
+          clear(leftBody);
+          leftBody.append(buildIdleAgentCard(task, actions));
+        }
+      }
+
+      jump.style.display = mode === "diff" || task?.id === WHATSAPP_PILL_ID ? "none" : "";
+
+      if (task?.id === WHATSAPP_PILL_ID && waRightPanel != null) {
+        pills.style.display = "none";
+        replySlot.style.display = "";
+        const hostKey = `${waRightPanel.kind}:${waRightPanel.msg.id}`;
+        if (activeRightHost?.key !== hostKey) {
+          activeRightHost?.cleanup();
+          clear(replySlot);
+          const threshold = effectiveWaThreshold(State.settings.waConfidenceThreshold);
+          const activeMsg = waRightPanel.msg;
+          const panel =
+            waRightPanel.kind === "reply"
+              ? buildWhatsAppReplyPanel(
+                  activeMsg,
+                  actions,
+                  threshold,
+                  () => openWaRight("classify", activeMsg),
+                  () => closeWaRight(),
+                )
+              : buildWhatsAppClassifyPanel(activeMsg, actions, () => closeWaRight());
+          replySlot.append(panel.el);
+          activeRightHost = { key: hostKey, cleanup: panel.cleanup };
+          panel.focus();
+        }
+      } else {
+        if (activeRightHost) {
+          activeRightHost.cleanup();
+          activeRightHost = null;
+          clear(replySlot);
+        }
+        replySlot.style.display = "none";
+        pills.style.display = "";
+
+        const others = State.otherTasks;
+        const pillKey = others.map((t) => `${t.id}:${t.color}:${t.pillBadge ?? ""}`).join("|");
+        if (pillKey !== pillIds) {
+          pillIds = pillKey;
+          clear(pills);
+          for (const t of others) pills.append(buildPill(t, actions));
+          pruneMiniBots();
+        }
+      }
+    },
+  };
+}
+
 // ── Empty ─────────────────────────────────────────────────────────────────────
 
 function buildEmpty(actions: ViewActions): ViewHost {
@@ -525,24 +990,18 @@ function buildEmpty(actions: ViewActions): ViewHost {
       "div",
       { style: "display:flex;flex-direction:column;gap:5px" },
       h("div", { class: "title", text: tl("Nothing running right now.") }),
-      h("div", { class: "sub", text: tl("Drop a file or window, or ask me anything.") }),
+      h("div", { class: "sub", text: tl("Waiting for agent hooks, or ask me anything.") }),
     ),
     h("div", { class: "grow" }),
-    btn(tl("Ask Claude"), "primary", () => actions.setView("prompt")),
+    btn(tl("Ask"), "primary", () => actions.setView("prompt")),
   );
   return { el: h("div", { class: "view" }, card(null, body)), sync() {} };
 }
 
 // ── Approval ──────────────────────────────────────────────────────────────────
 
-/** How long a fresh permission card ignores clicks on its buttons. */
 const CLICK_GUARD_MS = 600;
 
-/**
- * The ⌃ in the corner of a waiting card: folds the island to its compact size
- * and leaves the request waiting — nothing is answered (Mac #290). Opening the
- * island again brings the card back.
- */
 function foldButton(actions: ViewActions): HTMLElement {
   return h(
     "button",
@@ -558,9 +1017,6 @@ function buildApproval(actions: ViewActions): ViewHost {
   const el = h("div", { class: "view" },
     card("amber", stack(116, 16, who, code, row), foldButton(actions)));
   let rowKey = "";
-  // The card pops up under a cursor that was busy with something else: a click
-  // meant for the window underneath must not land on Allow. Clicks in the first
-  // moments after a new request appears are ignored.
   let shownFor: string | null = null;
   let shownAt = 0;
   const guarded = (d: "allow" | "deny") => () => {
@@ -581,15 +1037,7 @@ function buildApproval(actions: ViewActions): ViewHost {
       }
       clear(who);
       who.append(agentWho(State.focusTask, t("needs permission")));
-      // The whole point of approving here rather than in the terminal: this line
-      // is the command, the file path or the URL being authorised, not just the
-      // name of the tool asking.
       code.textContent = State.pendingApproval?.command || State.pendingApproval?.tool || "…";
-      // Two buttons, built once per kind of card. Rebuilding them between a
-      // mouse-down and a mouse-up would swallow the click. "Always" is gone until
-      // the remembered-rules list exists to back it. Antigravity waits on the card:
-      // a third button hands the command back to its own prompt in the terminal,
-      // where its "Always allow" lives (as on the Mac).
       const agy = State.pendingApproval?.pillId === "agent_antigravity";
       const key = agy ? "agy" : "built";
       if (rowKey === key) return;
@@ -613,14 +1061,10 @@ function buildQuestion(actions: ViewActions): ViewHost {
   const fold = foldButton(actions);
   const el = h("div", { class: "view" }, card("cyan", stack(116, 16, who, title, row), fold));
 
-  // Where we are in the request on screen: which question, what is answered so
-  // far, and what is ticked in a pick-several question.
   let requestId = "";
   let index = 0;
   let answers: Record<string, string | string[]> = {};
   let picked = new Set<string>();
-  // The buttons are only rebuilt when what they show changes: rebuilding them
-  // between a mouse-down and a mouse-up would swallow the click.
   let rowKey = "";
 
   const next = (question: string, answer: string | string[], total: number) => {
@@ -636,10 +1080,8 @@ function buildQuestion(actions: ViewActions): ViewHost {
     sync() {
       const questions = State.pendingApproval?.questions;
       clear(who);
-      // Only a request that is waiting can be folded away and come back.
       fold.style.display = State.pendingApproval ? "" : "none";
 
-      // A question that arrived as a notification has nothing to pick from.
       if (!questions) {
         who.append(agentWho(State.focusTask, t("is asking a question")));
         const task = State.focusTask;
@@ -703,7 +1145,7 @@ function buildQuestion(actions: ViewActions): ViewHost {
   };
 }
 
-// ── Error ─────────────────────────────────────────────────────────────────────
+// ── Error & Finished ──────────────────────────────────────────────────────────
 
 function buildError(actions: ViewActions): ViewHost {
   const who = h("div");
@@ -711,7 +1153,7 @@ function buildError(actions: ViewActions): ViewHost {
   const detail = h("div", { class: "detail" });
   const row = h("div", { class: "actions" },
     btn(tl("Retry"), "primary", () => actions.setView(State.defaultView())),
-    btn(tl("Open in n8n"), "secondary", () => actions.openUrl("")),
+    btn(tl("OK"), "secondary", () => actions.collapse()),
   );
   const el = h("div", { class: "view" }, card("red", stack(116, 16, who, title, detail, row)));
   return {
@@ -719,16 +1161,13 @@ function buildError(actions: ViewActions): ViewHost {
     sync() {
       const task = State.focusTask;
       clear(who);
-      // agentWho already shows an agent's name: its label is just the kind.
-      const whoLabel = task?.source === "n8n" ? "n8n" : task?.source === "agent" ? t("Agent") : "Claude Code";
+      const whoLabel = task?.source === "agent" ? t("Agent") : "Claude Code";
       who.append(agentWho(task, whoLabel));
-      title.textContent = task?.source === "n8n" ? t("Workflow stopped.") : t("Session stopped on an error.");
+      title.textContent = t("Session stopped on an error.");
       detail.textContent = (task && lastTextStep(task.steps)) ?? t("No detail available.");
     },
   };
 }
-
-// ── Finished ──────────────────────────────────────────────────────────────────
 
 function buildFinished(actions: ViewActions): ViewHost {
   const who = h("div");
@@ -745,18 +1184,14 @@ function buildFinished(actions: ViewActions): ViewHost {
       clear(who);
       const agent = State.focusTask?.source === "agent";
       who.append(agentWho(State.focusTask, agent ? t("finished") : t("Claude Code finished")));
-      // The final message, else the last step that is not a diff (FinishedView).
       const task = State.focusTask;
       title.textContent = task?.finalLine || (task && lastTextStep(task.steps)) || t("Session finished");
-      // Sessions from the Claude desktop app live there, not in a terminal.
       const label = task?.id === "agent_claude-desktop" ? t("Open Claude") : t("Open terminal");
       const span = open.firstElementChild as HTMLElement;
       if (span.textContent !== label) span.textContent = label;
     },
   };
 }
-
-// ── Confused ──────────────────────────────────────────────────────────────────
 
 function buildConfused(): ViewHost {
   const body = h(
@@ -767,8 +1202,6 @@ function buildConfused(): ViewHost {
   );
   return { el: h("div", { class: "view" }, card("pink", body)), sync() {} };
 }
-
-// ── Note ──────────────────────────────────────────────────────────────────────
 
 function buildNote(): ViewHost {
   const title = h("div", { class: "title" });
@@ -781,7 +1214,7 @@ function buildNote(): ViewHost {
   };
 }
 
-// ── In-island settings ────────────────────────────────────────────────────────
+// ── In-island quick settings ──────────────────────────────────────────────────
 
 function buildSettings(actions: ViewActions): ViewHost {
   const soundSwitch = h("button", { class: "switch", onclick: () => actions.toggleSound() });
@@ -794,30 +1227,24 @@ function buildSettings(actions: ViewActions): ViewHost {
     h("button", { onclick: () => actions.setAutoClose(s) }, `${s}s`),
   );
   const claudeBadge = h("span", { class: "status-badge" });
-  const apiBadge = h("span", { class: "status-badge" });
+  const agyBadge = h("span", { class: "status-badge" });
 
   const rows = h(
     "div",
     { class: "settings-rows" },
     h("div", { class: "settings-row" }, soundSwitch, h("span", { text: tl("Sound") }), volume),
-    h(
-      "div",
-      { class: "settings-row" },
-      svg(ICONS.timer, 12),
-      autoLabel,
-      h("div", { class: "seg" }, ...segButtons),
-    ),
+    h("div", { class: "settings-row" }, svg(ICONS.timer, 12), autoLabel, h("div", { class: "seg" }, ...segButtons)),
     h(
       "div",
       { class: "settings-row", style: "gap:14px" },
       claudeBadge,
-      apiBadge,
+      agyBadge,
       h("div", { class: "grow" }),
       h("button", {
         class: "link-btn",
         style: "color:#8e939c;font-size:11.5px",
         text: tl("Settings…"),
-        onclick: () => actions.openSettingsWindow(),
+        onclick: () => actions.openSettingsWindow("agents"),
       }),
     ),
   );
@@ -835,26 +1262,12 @@ function buildSettings(actions: ViewActions): ViewHost {
       autoLabel.textContent = t("Auto-close · {seconds}s", { seconds: Math.round(s.autoCloseInterval) });
       segButtons.forEach((b, i) => b.classList.toggle("on", s.autoCloseInterval === [10, 15, 30][i]));
       clear(claudeBadge);
-      claudeBadge.append(
-        dot(s.hooksInstalled ? "#22C55E" : "#F4505E", 6),
-        h("span", { text: "Claude Code" }),
-      );
-      clear(apiBadge);
-      apiBadge.append(dot("#F4505E", 6), h("span", { text: "API" }));
+      claudeBadge.append(dot(s.hooksInstalled ? "#22C55E" : "#F4505E", 6), h("span", { text: "Claude Code" }));
+      clear(agyBadge);
+      const agyOn = State.integrations["agent_antigravity"]?.configured ?? false;
+      agyBadge.append(dot(agyOn ? "#22C55E" : "#F4505E", 6), h("span", { text: "Antigravity" }));
     },
   };
-}
-
-// ── Placeholders filled in later stages ───────────────────────────────────────
-
-function buildPlaceholder(title: Msg, sub: string): ViewHost {
-  const body = h(
-    "div",
-    { class: "stack", style: "padding:0 18px 0 118px" },
-    h("div", { class: "title", text: title }),
-    h("div", { class: "sub", text: sub }),
-  );
-  return { el: h("div", { class: "view" }, card(null, body)), sync() {} };
 }
 
 // ── Registry ──────────────────────────────────────────────────────────────────
@@ -874,17 +1287,7 @@ export function buildViews(
   map.set("note", buildNote());
   map.set("settings", buildSettings(actions));
   map.set("prompt", buildPrompt(onChatHeightChange));
-  map.set("upload", buildUpload());
-  map.set("uploading", buildUploading());
-  map.set("choose", buildChoose(actions));
-  map.set("recap", buildRecap(actions));
+  map.set("voice", buildVoice());
   map.set("wardrobe", buildWardrobe(actions));
-  map.set("update", buildUpdate());
-  map.set("whatsNew", buildWhatsNew());
-  map.set("launch", buildLaunch(actions));
-  // Not in the Windows v1: sending a file by email, window attach + web result.
-  map.set("mail", buildPlaceholder(tl("Sending by email isn't in this version."), ""));
-  map.set("searching", buildPlaceholder(tl("Claude is searching…"), ""));
-  map.set("result", buildPlaceholder(tl("Result"), ""));
   return map;
 }

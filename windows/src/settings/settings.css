@@ -431,3 +431,402 @@ html[dir="rtl"] :is(.diff, .path, .keycap, input[type="password"], input[type="t
 /* Settings → Android phone: the pairing QR code (an SVG from Rust, black on white). */
 .qr { width: 220px; max-width: 100%; background: #fff; border-radius: 8px; padding: 4px; }
 .qr svg { display: block; width: 100%; height: auto; }
+
+/* ── Voice settings page ──────────────────────────────────────────────────── */
+
+.voice-settings-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.voice-settings-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dim, #9398a1);
+}
+.voice-settings-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #6b7079;
+}
+.voice-settings-dot.state-armed { background: #22c55e; }
+.voice-settings-dot.state-listening { background: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, 0.7); }
+.voice-settings-dot.state-transcribing { background: #a78bfa; }
+.voice-settings-dot.state-error { background: #f4505e; }
+
+.voice-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.voice-row:last-child { border-bottom: none; }
+.voice-row-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.voice-row-sub, .voice-meter-hint { font-size: 12px; color: #8e939c; }
+
+.voice-slider-wrap { display: flex; align-items: center; gap: 10px; }
+.voice-slider-val { font-family: var(--mono, monospace); font-size: 12px; width: 38px; text-align: right; color: #d4d7dd; }
+
+.voice-meter {
+  width: 180px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.voice-meter-fill {
+  width: 0%;
+  height: 100%;
+  background: linear-gradient(90deg, #22c55e, #f5a524 75%, #f4505e);
+  transition: width 60ms linear;
+}
+
+.voice-log-actions { display: inline-flex; align-items: center; gap: 8px; }
+.voice-copy-feedback { font-size: 12px; color: #34d399; }
+.voice-log-wrap { overflow-x: auto; }
+.voice-log-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.voice-log-table th, .voice-log-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  vertical-align: top;
+}
+.voice-log-table th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #8e939c; font-weight: 600; }
+.voice-log-table td.mono { font-family: var(--mono, monospace); white-space: nowrap; color: #9ea4ad; }
+.voice-log-text { color: #f5f6f8; }
+.voice-log-empty { color: #8e939c; padding: 18px 10px; text-align: center; }
+
+/* ── Voice personalization card & animated fluid capture orb ──────────────── */
+
+@property --enroll-flow {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+
+@keyframes enroll-fluid-spin {
+  from { --enroll-flow: 0deg; }
+  to { --enroll-flow: 360deg; }
+}
+
+@keyframes enroll-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
+
+.voice-profile-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.voice-profile-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #9398a1;
+}
+
+.voice-profile-badge.is-active {
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.voice-profile-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.voice-enroll-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  margin: 4px 0 8px;
+  border-radius: 14px;
+  background: #0d0e12;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.voice-enroll-top {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.voice-enroll-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.voice-enroll-aliases {
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  color: #22d3ee;
+  background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.25);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.voice-enroll-hint {
+  font-size: 12px;
+  color: #8e939c;
+}
+
+.voice-enroll-stage {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 6px 4px;
+}
+
+.voice-enroll-orb-wrap {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  flex: 0 0 74px;
+  display: grid;
+  place-items: center;
+  --enroll-energy: 0;
+  animation: enroll-fluid-spin 3.2s linear infinite;
+}
+
+.voice-enroll-orb-wrap[data-state="capturing"] {
+  animation-duration: 1.8s;
+}
+
+.voice-enroll-orb-wrap[data-state="analyzing"] {
+  animation-play-state: paused;
+}
+
+.voice-enroll-orb-wrap[data-state="rejected"] {
+  animation: enroll-shake 0.32s ease;
+}
+
+.voice-enroll-ripple {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from var(--enroll-flow),
+    #22d3ee,
+    #3b9eff,
+    #8b5cf6,
+    #ec4899,
+    #f59e0b,
+    #34d399,
+    #22d3ee
+  );
+  filter: blur(12px);
+  opacity: calc(0.24 + var(--enroll-energy, 0) * 0.55);
+  transform: scale(calc(0.95 + var(--enroll-energy, 0) * 0.22));
+  transition: transform 80ms linear, opacity 120ms ease;
+}
+
+.voice-enroll-orb {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  padding: 3px;
+  background: conic-gradient(
+    from var(--enroll-flow),
+    #22d3ee,
+    #3b9eff,
+    #8b5cf6,
+    #ec4899,
+    #f59e0b,
+    #34d399,
+    #22d3ee
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+.voice-enroll-orb-wrap[data-state="accepted"] .voice-enroll-orb,
+.voice-enroll-orb-wrap[data-state="accepted"] .voice-enroll-ripple {
+  background: linear-gradient(135deg, #22c55e, #34d399);
+}
+
+.voice-enroll-orb-wrap[data-state="rejected"] .voice-enroll-orb,
+.voice-enroll-orb-wrap[data-state="rejected"] .voice-enroll-ripple {
+  background: linear-gradient(135deg, #f5a524, #f4505e);
+}
+
+.voice-enroll-core {
+  position: relative;
+  z-index: 2;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  background: #14151a;
+  display: grid;
+  place-items: center;
+}
+
+.voice-enroll-count {
+  font-family: var(--mono, monospace);
+  font-size: 13px;
+  font-weight: 600;
+  color: #f5f6f8;
+}
+
+.voice-enroll-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.voice-enroll-step-tag {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #22d3ee;
+}
+
+.voice-enroll-prompt {
+  font-size: 15px;
+  font-weight: 600;
+  color: #f5f6f8;
+}
+
+.voice-enroll-feedback {
+  font-size: 12px;
+  color: #9398a1;
+  min-height: 18px;
+}
+
+.voice-enroll-feedback.is-accepted { color: #34d399; }
+.voice-enroll-feedback.is-rejected { color: #fbbf24; }
+.voice-enroll-feedback.is-capturing { color: #38bdf8; }
+
+.voice-enroll-steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.voice-step-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11.5px;
+  color: #8e939c;
+}
+
+.voice-step-chip.is-active {
+  background: rgba(59, 158, 255, 0.14);
+  border-color: rgba(59, 158, 255, 0.48);
+  color: #f5f6f8;
+}
+
+.voice-step-chip.is-done {
+  background: rgba(52, 211, 153, 0.12);
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #a7f3d0;
+}
+
+.voice-step-num {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.09);
+  flex-shrink: 0;
+}
+
+.voice-step-chip.is-done .voice-step-num {
+  background: #22c55e;
+  color: #09130d;
+}
+
+.voice-step-call {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-enroll-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.voice-slm-mcp-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.slm-mcp-pill {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--dim);
+}
+
+.slm-mcp-pill.is-on {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.12);
+  color: #86efac;
+}
+
+.voice-slm-test-row {
+  flex-wrap: nowrap;
+}
+
+.voice-slm-test-input {
+  flex: 1 1 auto;
+  min-width: 180px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--hairline);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink);
+  font: 400 12.5px var(--font);
+}
+
+.voice-slm-test-out {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: #c4b5fd;
+  word-break: break-word;
+}
+
+.voice-log-slm {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #c4b5fd;
+}

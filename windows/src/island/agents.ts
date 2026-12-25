@@ -8,15 +8,11 @@ export interface KnownAgent {
 }
 
 export const KNOWN_AGENTS: Record<string, KnownAgent> = {
-  cursor: { name: "Cursor", color: "#C0C4CC" },
   antigravity: { name: "Antigravity", color: "#E879F9" },
   codex: { name: "Codex", color: "#2DD4BF" },
+  cursor: { name: "Cursor", color: "#C0C4CC" },
   gemini: { name: "Gemini CLI", color: "#8AB4F8" },
   copilot: { name: "Copilot CLI", color: "#818CF8" },
-  muse: { name: "Muse Code", color: "#38BDF8" },
-  opencode: { name: "OpenCode", color: "#4ADE80" },
-  amp: { name: "Amp", color: "#F59E0B" },
-  hermes: { name: "Hermes", color: "#C084FC" },
   "claude-desktop": { name: "Claude Desktop", color: "#D97757" },
 };
 
@@ -25,7 +21,7 @@ export const KNOWN_AGENTS: Record<string, KnownAgent> = {
  * Must match `takes_decisions` in the relay (hook/src/reply.rs): any other
  * agent's request is handed straight back to its terminal.
  */
-export const APPROVAL_AGENTS = new Set(["codex", "copilot", "muse", "claude-desktop", "opencode"]);
+export const APPROVAL_AGENTS = new Set(["codex", "copilot", "claude-desktop"]);
 
 /**
  * Antigravity has no permission request: Coucou itself turns a command it is about

@@ -168,7 +168,6 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
       State.chatHistory = [];
       State.droppedFile = null;
       State.promptContext = null;
-      void Bridge.chatReset();
       Sound.play("blip");
       host.setView("prompt");
       break;

@@ -190,3 +190,23 @@ test("buildFileDiff — Write and other tools", () => {
   assert.equal(buildFileDiff("Bash", { command: "ls" }), null);
   assert.equal(buildFileDiff("Read", { file_path: "/p/n.md" }), null);
 });
+
+test("buildFileDiff — Antigravity edit_file and write_file", () => {
+  const agyEdit = buildFileDiff("edit_file", {
+    Path: "src/app.ts",
+    Target: "const x = 1;",
+    Replacement: "const x = 2;\nconst y = 3;",
+  });
+  assert.ok(agyEdit);
+  assert.equal(agyEdit.path, "src/app.ts");
+  assert.equal(agyEdit.added, 2);
+  assert.equal(agyEdit.removed, 1);
+
+  const agyWrite = buildFileDiff("write_file", {
+    Path: "src/new.ts",
+    Content: "export const ok = true;\n",
+  });
+  assert.ok(agyWrite);
+  assert.equal(agyWrite.isNewFile, true);
+  assert.equal(agyWrite.added, 1);
+});

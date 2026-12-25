@@ -12,10 +12,8 @@ import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
 import { pillDefinition } from "../core/pills";
 import { agentColor, agentName, takesCard, validateAgent } from "./agents";
 import type { Island } from "./island";
-import { parseClaudePlan, restorePlanUsage } from "../core/plan";
-import { setClaudePlanUsage, storedClaudePlanUsage } from "../views/usage";
+import { notifyHookObservers } from "../core/assistant";
 import { N_, t } from "../i18n/i18n";
-import { Launch } from "../core/launch";
 
 const CLAUDE_ID = "integration_claude";
 const CURSOR_ID = "agent_cursor";
@@ -218,28 +216,37 @@ const TOOL_LABELS: Record<string, string> = {
   MultiEdit: N_("Edits"),
   NotebookEdit: N_("Notebook"),
   PowerShell: N_("Runs"),
-  // Antigravity's tools (#298).
+  // Antigravity's tools (#298 + modern tool names).
   run_command: N_("Runs"),
   view_file: N_("Reads"),
+  read_file: N_("Reads"),
   write_to_file: N_("Writes"),
+  write_file: N_("Writes"),
   replace_file_content: N_("Edits"),
+  edit_file: N_("Edits"),
   read_url_content: N_("Fetches"),
   search_web: N_("Searches the web"),
   ask_question: N_("Needs input"),
+  invoke_subagent: N_("Agent"),
+  update_focus: N_("Focus"),
+  update_steps: N_("Steps"),
+  manage_task: N_("Task"),
 };
 
 function stepLabel(tool: string, input: Record<string, unknown>): string {
   const labelTool = tool === "ask_question" || tool.endsWith(":ask_question") ? "ask_question" : tool;
   const label = TOOL_LABELS[labelTool] ? t(TOOL_LABELS[labelTool]) : tool;
   const str = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : null);
-  const cmd = str("command");
+  const cmd = str("command") ?? str("CommandLine");
   if (cmd) return `${label} · ${cmd.slice(0, 40)}`;
-  const path = str("path");
+  const path = str("path") ?? str("Path");
   if (path) return `${label} · ${lastPathComponent(path)}`;
-  const file = str("file_path");
+  const file = str("file_path") ?? str("FilePath");
   if (file) return `${label} · ${lastPathComponent(file)}`;
-  const query = str("query");
+  const query = str("query") ?? str("Query") ?? str("focus");
   if (query) return `${label} · ${query.slice(0, 40)}`;
+  const role = str("Role");
+  if (role) return `${label} · ${role.slice(0, 40)}`;
   if (
     (tool === "ask_question" || tool.endsWith(":ask_question")) &&
     Array.isArray(input.questions) &&
@@ -264,8 +271,11 @@ function stepLabel(tool: string, input: Record<string, unknown>): string {
  */
 const APPROVAL_FIELDS = [
   "command", // Bash, PowerShell
+  "CommandLine", // Antigravity
   "file_path", // Write, Edit, MultiEdit, NotebookEdit
+  "FilePath", // Antigravity
   "path", // Read, LS
+  "Path", // Antigravity
   "url", // WebFetch
   "query", // WebSearch
   "pattern", // Glob, Grep
@@ -350,8 +360,6 @@ function recordDiff(agentId: string, payload: HookPayload) {
 }
 
 export function registerHookHandlers(island: Island) {
-  // The last plan numbers seen survive a restart, as on the Mac.
-  State.planUsage ??= restorePlanUsage(storedClaudePlanUsage());
   void onEvent<HookPayload>("hook", (payload) => handleHook(island, payload));
   // The relay stopped waiting without a decision and the terminal has taken
   // over: a card still up for that request would be lying (#857).
@@ -363,11 +371,7 @@ export function registerHookHandlers(island: Island) {
 }
 
 function handleHook(island: Island, payload: HookPayload) {
-  // Account-wide numbers from the status line relay, not part of any session:
-  // keep the latest, nothing else (no reveal, no sound), paused or not.
   if (payload.hook_event_name === "StatusLine") {
-    const usage = parseClaudePlan(payload.rate_limits);
-    if (usage) setClaudePlanUsage(usage);
     return;
   }
 
@@ -445,8 +449,14 @@ function handleHook(island: Island, payload: HookPayload) {
   // back to the pill you were on.
   const focused = State.focusId === agentId;
 
-  // Each Claude Code session teaches the launch card a project (Mac: SessionLauncher.remember).
-  if ((name === "SessionStart" || name === "UserPromptSubmit") && !payload.coucou_agent && cwd) Launch.remember(cwd);
+  // Notify custom frontend observers (extension seam in core/assistant.ts).
+  notifyHookObservers({
+    agentId,
+    event: name,
+    toolName: payload.tool_name,
+    summary: payload.tool_name ? stepLabel(payload.tool_name, payload.tool_input ?? {}) : name,
+    timestamp: Date.now(),
+  });
 
   switch (name) {
     case "SessionStart":

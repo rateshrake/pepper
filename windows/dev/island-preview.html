@@ -1,13 +1,172 @@
 <!doctype html>
 <html lang="en">
-  <head><meta charset="utf-8" /><title>Coucou — island preview</title>
-  <style>html,body{background:#3a4a5a !important}</style></head>
+  <head>
+    <meta charset="utf-8" />
+    <title>Pepper — Live Hook Simulator</title>
+    <style>
+      html, body {
+        background: #14161b !important;
+        margin: 0;
+        padding: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        overflow: hidden;
+      }
+      #root {
+        position: relative;
+        width: 100vw;
+        height: 100vh;
+      }
+      #dev-controls {
+        position: fixed;
+        bottom: 20px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        max-width: calc(100vw - 32px);
+        background: rgba(22, 24, 30, 0.96);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        padding: 10px 14px;
+        border-radius: 14px;
+        box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
+        z-index: 999999;
+      }
+      #dev-controls button, #dev-controls a {
+        background: #252833;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #e5e7eb;
+        padding: 7px 12px;
+        border-radius: 9px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+        transition: all 0.14s ease;
+      }
+      #dev-controls button:hover, #dev-controls a:hover {
+        background: #333746;
+        border-color: #a78bfa;
+        color: #fff;
+      }
+      #dev-controls button.agy { border-color: rgba(232, 121, 249, 0.5); }
+      #dev-controls button.amber { border-color: rgba(245, 165, 36, 0.5); }
+      #dev-controls button.cyan { border-color: rgba(45, 212, 191, 0.5); }
+    </style>
+  </head>
   <body>
     <div id="root"></div>
-    <script>window.__answers = { boot: { settings: { language: "fr" }, cursorPoll: true } };</script>
+
+    <div id="dev-controls">
+      <button class="agy" id="btn-agy-cmd">Antigravity PreToolUse</button>
+      <button class="agy" id="btn-agy-diff">PostToolUse Live Diff</button>
+      <button class="amber" id="btn-approval">Permission Request</button>
+      <button class="cyan" id="btn-question">Question Card</button>
+      <button id="btn-stop">Stop (Finished)</button>
+      <button id="btn-error">Error</button>
+      <button id="btn-compact">Compact</button>
+      <a href="/dev/hub-preview.html" target="_blank">Settings Hub ↗</a>
+    </div>
+
     <script type="module">
       import "./tauri-mock.ts";
       await import("/src/main.ts");
+
+      const emit = (ev, payload) => window.__emit(ev, payload);
+
+      setTimeout(() => {
+        if (window.__island) {
+          window.__island.setPinned(true);
+          window.__island.alert("overview");
+        }
+      }, 120);
+
+      document.getElementById("btn-agy-cmd")?.addEventListener("click", () => {
+        emit("hook", {
+          hook_event_name: "PreToolUse",
+          coucou_agent: "antigravity",
+          session_id: "agy-dev-1",
+          cwd: "E:\\destop Assistant\\pepper",
+          tool_name: "run_command",
+          tool_input: { command: "cargo test --workspace" },
+        });
+      });
+
+      document.getElementById("btn-agy-diff")?.addEventListener("click", () => {
+        emit("hook", {
+          hook_event_name: "PostToolUse",
+          coucou_agent: "antigravity",
+          session_id: "agy-dev-1",
+          cwd: "E:\\destop Assistant\\pepper",
+          tool_name: "edit_file",
+          tool_input: {
+            file_path: "E:\\destop Assistant\\pepper\\windows\\src\\core\\assistant.ts",
+            old_string: "export async function sendAssistantPrompt(query: string): Promise<string> {\n  return 'stub';\n}",
+            new_string: "export async function sendAssistantPrompt(query: string): Promise<string> {\n  const res = await fetch('/api/ask', { method: 'POST', body: query });\n  if (!res.ok) throw new Error('Backend error');\n  return await res.text();\n}",
+          },
+        });
+      });
+
+      document.getElementById("btn-approval")?.addEventListener("click", () => {
+        emit("hook", {
+          hook_event_name: "PermissionRequest",
+          request_id: `req-${Date.now()}`,
+          coucou_agent: "antigravity",
+          coucou_kind: "agy_pre_tool",
+          session_id: "agy-dev-1",
+          cwd: "E:\\destop Assistant\\pepper",
+          tool_name: "run_command",
+          tool_input: { command: "npm run build" },
+        });
+      });
+
+      document.getElementById("btn-question")?.addEventListener("click", () => {
+        emit("hook", {
+          hook_event_name: "PermissionRequest",
+          request_id: `q-${Date.now()}`,
+          session_id: "claude-dev-1",
+          cwd: "E:\\destop Assistant\\pepper",
+          tool_name: "AskUserQuestion",
+          tool_input: {
+            questions: [
+              {
+                question: "Which test suite should run next?",
+                options: [
+                  { label: "Frontend tests", description: "Run npm test" },
+                  { label: "Rust hook tests", description: "Run cargo test -p coucou-hook" },
+                ],
+                multiSelect: false,
+              },
+            ],
+          },
+        });
+      });
+
+      document.getElementById("btn-stop")?.addEventListener("click", () => {
+        emit("hook", {
+          hook_event_name: "Stop",
+          coucou_agent: "antigravity",
+          session_id: "agy-dev-1",
+          last_assistant_message: "All tests passed and clean build is ready.",
+        });
+      });
+
+      document.getElementById("btn-error")?.addEventListener("click", () => {
+        emit("hook", {
+          hook_event_name: "StopFailure",
+          coucou_agent: "antigravity",
+          session_id: "agy-dev-1",
+          message: "cargo check failed with 1 error",
+        });
+      });
+
+      document.getElementById("btn-compact")?.addEventListener("click", () => {
+        if (window.__island) {
+          window.__island.setPinned(false);
+          window.__island.collapse();
+        }
+      });
     </script>
   </body>
 </html>

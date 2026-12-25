@@ -222,8 +222,6 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
 
     note_session_window(&pipe, &payload, &event);
     crate::herdr::observe(&payload, &event);
-    // Counts for the weekly recap — never the command, path or prompt itself.
-    crate::recap::observe(&app, &payload);
 
     // Antigravity's PreToolUse: its relay waits for one line (agy_approvals.rs).
     if event == "PreToolUse" && payload.get("coucou_kind").and_then(Value::as_str) == Some(agy_approvals::KIND) {
@@ -247,7 +245,6 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         let pending = app.state::<Pending>();
         pending.0.lock().unwrap().insert(id.clone(), tx);
     }
-    crate::recap::note_request(&app, &id, &payload);
     payload["request_id"] = json!(id);
     log::line(format!("hook PermissionRequest id={id}"));
     let _ = app.emit_to(WINDOW_LABEL, "hook", payload);
@@ -259,7 +256,6 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         d = wait_for_decision(&id, &mut rx) => d,
         () = client_gone(&mut pipe) => {
             log::line(format!("hook id={id} answered elsewhere"));
-            crate::recap::forget_request(&app, &id);
             None
         }
     };
@@ -302,7 +298,6 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
     let id = format!("{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
     let (tx, mut rx) = mpsc::channel::<Reply>(4);
     app.state::<Pending>().0.lock().unwrap().insert(id.clone(), tx);
-    crate::recap::note_request(&app, &id, &payload);
     let mut card = payload;
     card["hook_event_name"] = json!("PermissionRequest");
     card["request_id"] = json!(id);
@@ -351,7 +346,6 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
     };
     log::line(format!("hook id={id} answered {word}"));
     if word == "ask" {
-        crate::recap::forget_request(&app, &id);
         let _ = app.emit_to(WINDOW_LABEL, "approval-expired", &id);
     }
     reply_line(&mut pipe, word).await;
@@ -362,7 +356,6 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
 fn agy_settled(app: &AppHandle, id: &str, why: &str) {
     log::line(format!("hook id={id} {why}"));
     app.state::<Pending>().0.lock().unwrap().remove(id);
-    crate::recap::forget_request(app, id);
     let _ = app.emit_to(WINDOW_LABEL, "approval-expired", id);
 }
 

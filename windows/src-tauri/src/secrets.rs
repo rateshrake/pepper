@@ -123,6 +123,9 @@ pub const INTERNAL_KEYS: &[&str] = &[
     "whatsapp-url",
     "whatsapp-api-key",
     "whatsapp-webhook-secret",
+    // WAHA Docker + MCP credentials: read/written by Rust (waha.rs) only.
+    "waha-admin-api-key",
+    "waha-mcp-app-key",
 ];
 
 /// Whether the keystore would accept this key through `get_internal` / `set_internal`.

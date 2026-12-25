@@ -109,15 +109,51 @@ export function fromNew(content: string, path: string): FileDiff {
  */
 export function buildFileDiff(tool: string, input: Record<string, unknown>): FileDiff | null {
   const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
-  const path = str(input.file_path);
+  const path = str(input.file_path) ?? str(input.Path) ?? str(input.path);
   switch (tool) {
-    case "Edit": {
-      const oldText = str(input.old_string);
-      const newText = str(input.new_string);
+    case "Edit":
+    case "replace_file_content": {
+      const oldText = str(input.old_string) ?? str(input.Target);
+      const newText = str(input.new_string) ?? str(input.Replacement);
       if (oldText == null || newText == null || path == null) return null;
       if (!oldText && !newText) return null;
       const d = fromEdit(oldText, newText, path);
       return d.added > 0 || d.removed > 0 ? d : null;
+    }
+    case "edit_file": {
+      if (Array.isArray(input.edits) || Array.isArray(input.Edits)) {
+        const edits = (Array.isArray(input.edits) ? input.edits : input.Edits) as unknown[];
+        if (path == null || edits.length === 0) return null;
+        let added = 0;
+        let removed = 0;
+        let tooLarge = false;
+        const hunks: DiffHunk[] = [];
+        for (const edit of edits) {
+          if (!edit || typeof edit !== "object") continue;
+          const e = edit as Record<string, unknown>;
+          const oldText = str(e.old_string) ?? str(e.Target);
+          const newText = str(e.new_string) ?? str(e.Replacement);
+          if (oldText == null || newText == null) continue;
+          const d = fromEdit(oldText, newText, path);
+          added += d.added;
+          removed += d.removed;
+          tooLarge = tooLarge || d.tooLarge;
+          hunks.push(...d.hunks);
+        }
+        return added > 0 || removed > 0 ? { id: 0, path, added, removed, hunks, tooLarge, isNewFile: false } : null;
+      }
+      const oldText = str(input.old_string) ?? str(input.Target);
+      const newText = str(input.new_string) ?? str(input.Replacement);
+      if (oldText == null || newText == null || path == null) return null;
+      if (!oldText && !newText) return null;
+      const d = fromEdit(oldText, newText, path);
+      return d.added > 0 || d.removed > 0 ? d : null;
+    }
+    case "write_file":
+    case "write_to_file": {
+      const content = str(input.content) ?? str(input.Content);
+      if (content == null || path == null) return null;
+      return fromNew(content, path);
     }
     case "MultiEdit": {
       const edits = input.edits;

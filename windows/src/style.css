@@ -74,15 +74,18 @@ body {
   position: absolute;
   top: 0;
   left: 50%;
-  background: #000;
+  background: transparent;
   border-radius: 0 0 14px 14px;
   overflow: visible;
   will-change: width, height, transform;
+  --voice-energy: 0;
 }
 
 #island-clip {
   position: absolute;
   inset: 0;
+  z-index: 1;
+  background: #000;
   overflow: hidden;
   border-radius: inherit;
 }
@@ -91,6 +94,14 @@ body {
 #greeting-canvas {
   position: absolute;
   pointer-events: none;
+}
+
+#bot-canvas {
+  z-index: 4;
+}
+
+#greeting-canvas {
+  z-index: 2;
 }
 
 /* The drop sequence. Sits under the header and takes over the island body; it
@@ -146,6 +157,7 @@ body {
 
 #bot-glow {
   position: absolute;
+  z-index: 3;
   pointer-events: none;
   border-radius: 50%;
   filter: blur(6px);
@@ -154,6 +166,7 @@ body {
 
 #countdown {
   position: absolute;
+  z-index: 5;
   bottom: 0;
   left: 50%;
   transform: translateX(-50%);
@@ -166,6 +179,7 @@ body {
 /* Compact 2×2 mini grid, to the right of the notch. */
 #mini-grid {
   position: absolute;
+  z-index: 3;
   width: 29px;
   height: 29px;
   display: grid;
@@ -219,6 +233,7 @@ body {
 /* Date and time in the middle of the compact island, between Mochi and the grid. */
 #island-clock {
   position: absolute;
+  z-index: 3;
   left: 50px;
   right: 56px;
   top: 0;
@@ -236,6 +251,7 @@ body {
 /* The closed island's one line (core/closed.ts): the time, the plan, the song. */
 #island-closed {
   position: absolute;
+  z-index: 3;
   inset: 0;
   display: flex;
   align-items: center;
@@ -299,6 +315,7 @@ body {
 #content {
   position: absolute;
   inset: 0;
+  z-index: 2;
   padding: 8px 10px 10px;
   display: flex;
   flex-direction: column;
@@ -507,6 +524,12 @@ body {
 
 .overview > .right {
   flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.overview > .right > .card {
+  overflow: hidden;
 }
 
 .card-body {
@@ -768,8 +791,36 @@ body {
   grid-template-columns: 1fr 1fr;
   grid-auto-rows: 28px;
   gap: 4px;
+  align-content: start;
+  padding: 6px 6px 6px 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.pills::-webkit-scrollbar {
+  width: 4px;
+}
+
+.pills::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.pills::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+.pills::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.pills:has(> :nth-child(4):last-child),
+.pills:has(> :nth-child(3):last-child),
+.pills:has(> :nth-child(2):last-child),
+.pills:has(> :nth-child(1):last-child) {
   align-content: center;
-  padding: 0 8px;
 }
 
 .pill {
@@ -832,6 +883,564 @@ body {
 .pill-badge svg {
   width: 6px;
   height: 6px;
+}
+
+/* ── WhatsApp Overview Card ────────────────────────────────────────────── */
+
+.wa-ov-card {
+  gap: 5px;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+  padding-bottom: 6px;
+}
+
+.wa-ov-unread {
+  font: 600 9.5px var(--font);
+  color: #25d366;
+  background: rgba(37, 211, 102, 0.14);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.wa-ov-sub {
+  font: 500 9.5px var(--font);
+  color: var(--dim-2);
+}
+
+.wa-ov-tabs {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.wa-ov-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--dim-2);
+  font: 600 9.5px var(--font);
+  cursor: pointer;
+}
+
+.wa-ov-tab.on {
+  background: rgba(37, 211, 102, 0.18);
+  border-color: rgba(37, 211, 102, 0.45);
+  color: var(--ink);
+}
+
+.wa-ov-cnt {
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.wa-ov-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.wa-ov-list::-webkit-scrollbar {
+  width: 3px;
+}
+
+.wa-ov-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+.wa-ov-row {
+  display: grid;
+  grid-template-columns: 7px minmax(48px, 68px) 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  font: 500 10px var(--font);
+}
+
+.wa-ov-row:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.wa-ov-row.read {
+  opacity: 0.55;
+}
+
+.wa-ov-row.replying {
+  background: rgba(37, 211, 102, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(37, 211, 102, 0.38);
+  opacity: 1;
+}
+
+.wa-ov-row.classifying {
+  background: rgba(245, 165, 36, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(245, 165, 36, 0.42);
+  opacity: 1;
+}
+
+.wa-ov-row-actions {
+  display: grid;
+  grid-template-columns: 7px minmax(42px, 60px) 1fr;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  font: 500 10px var(--font);
+  color: var(--ink);
+}
+
+.wa-ov-row-actions.replying {
+  box-shadow: inset 0 0 0 1px rgba(37, 211, 102, 0.42);
+}
+
+.wa-ov-row-actions.classifying {
+  box-shadow: inset 0 0 0 1px rgba(245, 165, 36, 0.46);
+}
+
+.wa-ov-act-btns {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wa-act-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 1px 7px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+  font: 600 9px/1.4 var(--font);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.wa-act-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.wa-act-btn.primary {
+  background: rgba(37, 211, 102, 0.22);
+  border-color: rgba(37, 211, 102, 0.55);
+  color: #dcfce7;
+}
+
+.wa-act-btn.primary:hover {
+  background: rgba(37, 211, 102, 0.34);
+}
+
+.wa-act-btn.warn {
+  background: rgba(245, 165, 36, 0.22);
+  border-color: rgba(245, 165, 36, 0.55);
+  color: #fef3c7;
+}
+
+.wa-act-btn.warn:hover {
+  background: rgba(245, 165, 36, 0.34);
+}
+
+.wa-act-btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--dim-2);
+  padding: 1px 5px;
+}
+
+.wa-act-btn.ghost:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.wa-ov-sender {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wa-ov-msg {
+  color: var(--dim-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wa-ov-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.wa-ov-replied {
+  font-size: 9px;
+  font-weight: 700;
+  color: #25d366;
+  line-height: 1;
+}
+
+.wa-ov-review-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(245, 165, 36, 0.22);
+  border: 1px solid rgba(245, 165, 36, 0.55);
+  color: #fde68a;
+  font: 700 8.5px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease;
+}
+
+.wa-ov-review-badge:hover {
+  background: rgba(245, 165, 36, 0.38);
+  color: #fff;
+}
+
+.wa-ov-age {
+  font-size: 9px;
+  color: var(--dim-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.wa-ov-empty {
+  font: 500 10.5px var(--font);
+  color: var(--dim-2);
+  padding: 6px 2px;
+}
+
+/* ── WhatsApp Right-Side Reply Panel ───────────────────────────────────── */
+
+.wa-reply-slot {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  min-height: 0;
+}
+
+.wa-reply-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 7px 8px 6px;
+}
+
+.wa-reply-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.wa-reply-sender {
+  font: 600 10.5px var(--font);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.wa-reply-age {
+  font: 500 9px var(--font);
+  color: var(--dim-2);
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+
+.wa-reply-close {
+  margin-left: auto;
+  border: 0;
+  border-radius: 5px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dim-2);
+  font: 600 12px/1 var(--font);
+  cursor: pointer;
+}
+
+.wa-reply-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+}
+
+.wa-head-btn {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+  height: 18px;
+  padding: 0 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dim-3);
+  font: 600 9px/1 var(--font);
+  cursor: pointer;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.wa-head-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+}
+
+.wa-head-btn.warn {
+  border-color: rgba(245, 165, 36, 0.45);
+  background: rgba(245, 165, 36, 0.16);
+  color: #fde68a;
+}
+
+.wa-chat-thread {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px 2px 2px 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.wa-chat-thread::-webkit-scrollbar {
+  width: 3px;
+}
+
+.wa-chat-thread::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+.wa-chat-bubble {
+  max-width: 88%;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font: 400 10.5px/1.35 var(--font);
+  word-break: break-word;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.wa-chat-bubble.in {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  border-top-left-radius: 3px;
+}
+
+.wa-chat-bubble.in.focus {
+  border-left: 2px solid rgba(37, 211, 102, 0.65);
+}
+
+.wa-chat-bubble.out {
+  align-self: flex-end;
+  background: rgba(37, 211, 102, 0.16);
+  border: 1px solid rgba(37, 211, 102, 0.28);
+  color: var(--ink);
+  border-top-right-radius: 3px;
+}
+
+.wa-chat-who {
+  font: 600 9px/1.2 var(--font);
+  color: #6ee7b7;
+  margin-bottom: 2px;
+}
+
+.wa-chat-text {
+  color: var(--ink);
+}
+
+.wa-chat-meta {
+  font: 500 8.5px/1 var(--font);
+  color: var(--dim-2);
+  text-align: right;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wa-reply-quote {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border-left: 2px solid rgba(37, 211, 102, 0.55);
+  background: rgba(255, 255, 255, 0.04);
+  font: 400 10.5px/1.35 var(--font);
+  color: var(--dim-3);
+  word-break: break-word;
+  white-space: pre-wrap;
+  user-select: text;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.wa-reply-quote::-webkit-scrollbar {
+  width: 3px;
+}
+
+.wa-reply-quote::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+.wa-reply-status {
+  display: none;
+  font: 600 9.5px var(--font);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wa-reply-status.ok {
+  display: block;
+  color: #25d366;
+}
+
+.wa-reply-status.err {
+  display: block;
+  color: #f4505e;
+}
+
+.wa-reply-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.wa-reply-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.32);
+  color: var(--ink);
+  font: 500 10.5px var(--font);
+  outline: none;
+}
+
+.wa-reply-input:focus {
+  border-color: rgba(37, 211, 102, 0.6);
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.wa-reply-input::placeholder {
+  color: var(--dim-2);
+}
+
+.wa-reply-send {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: #25d366;
+  color: #07190e;
+  font: 700 10px var(--font);
+  cursor: pointer;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.wa-reply-send:hover:not(:disabled) {
+  background: #34e074;
+}
+
+.wa-reply-send:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.wa-reply-quote.classify {
+  border-left-color: rgba(245, 165, 36, 0.65);
+}
+
+.wa-cls-conf {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 165, 36, 0.18);
+  border: 1px solid rgba(245, 165, 36, 0.45);
+  color: #fde68a;
+  font: 600 9px var(--font);
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+
+.wa-cls-btns {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.wa-cls-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  font: 600 10px var(--font);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.wa-cls-btn.work:hover:not(:disabled) {
+  background: rgba(245, 165, 36, 0.24);
+  border-color: rgba(245, 165, 36, 0.6);
+}
+
+.wa-cls-btn.friends:hover:not(:disabled) {
+  background: rgba(37, 211, 102, 0.24);
+  border-color: rgba(37, 211, 102, 0.6);
+}
+
+.wa-cls-btn.spam:hover:not(:disabled) {
+  background: rgba(244, 80, 94, 0.24);
+  border-color: rgba(244, 80, 94, 0.6);
+}
+
+.wa-cls-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* ── Generic text blocks ────────────────────────────────────────────────── */
@@ -1034,8 +1643,28 @@ input[type="range"]::-webkit-slider-thumb {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 16px 14px 84px;
+  gap: 8px;
+  padding: 12px 18px 14px 86px;
+}
+
+.chat-body.is-empty {
+  justify-content: center;
+}
+
+.chat-body.is-empty .chat-log {
+  display: none;
+}
+
+.chat-empty-hint {
+  display: none;
+  font: 500 12.5px var(--font);
+  color: var(--dim);
+  letter-spacing: -0.01em;
+  padding-left: 2px;
+}
+
+.chat-body.is-empty .chat-empty-hint {
+  display: block;
 }
 
 .chip-row:empty {
@@ -1426,24 +2055,41 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  background: rgba(255, 255, 255, 0.07);
-  border-radius: 12px;
+  width: 100%;
+  padding: 6px 8px 6px 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.chat-bar:focus-within {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(99, 102, 241, 0.5);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .chat-input {
   flex: 1 1 auto;
   min-width: 0;
+  height: 26px;
   border: 0;
   background: transparent;
   color: var(--ink);
   font: 400 13px var(--font);
+  line-height: 1.4;
   outline: none;
   cursor: text;
 }
 
 .chat-input::placeholder {
   color: var(--dim-3);
+}
+
+.chat-input:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .send-btn {
@@ -1456,12 +2102,21 @@ input[type="range"]::-webkit-slider-thumb {
   color: #0b0c0e;
   display: grid;
   place-items: center;
-  cursor: default;
-  transition: transform 0.08s ease-out;
+  cursor: pointer;
+  transition: transform 0.1s ease-out, opacity 0.15s ease, background 0.15s ease;
 }
 
-.send-btn:active {
-  transform: scale(0.94);
+.send-btn:hover:not(:disabled) {
+  background: #ffffff;
+}
+
+.send-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.send-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
 }
 
 /* ── New Claude Code session (views/launch.ts, Mac LaunchView) ─────────── */
@@ -3771,4 +4426,449 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(255, 255, 255, 0.3);
+}
+
+/* ── Voice caption card & header mic dot ──────────────────────────────────── */
+
+.header-mic-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.header-mic-dot:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.header-mic-dot.is-listening .dot {
+  animation: voice-pulse 1.1s ease-in-out infinite;
+}
+.header-mic-dot.is-error .dot {
+  background: var(--red) !important;
+}
+
+.voice-card {
+  display: flex;
+  align-items: center;
+}
+.voice-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 18px 12px 96px;
+}
+.voice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.voice-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.voice-status .dot.is-pulsing {
+  animation: voice-pulse 1.1s ease-in-out infinite;
+}
+.voice-model-badge {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--dim);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.voice-caption {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 15px;
+  line-height: 1.35;
+  min-height: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-caption.is-partial {
+  color: var(--dim);
+}
+.voice-caption.is-final {
+  color: var(--ink);
+  font-weight: 500;
+}
+.voice-caption-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.voice-caret {
+  width: 2px;
+  height: 15px;
+  background: var(--green);
+  border-radius: 1px;
+  animation: voice-blink 0.9s steps(2, start) infinite;
+  flex-shrink: 0;
+}
+.voice-check {
+  color: var(--green-2);
+  flex-shrink: 0;
+}
+.voice-stats {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim-2);
+  min-height: 14px;
+}
+
+.voice-slm {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(167, 139, 250, 0.08);
+  border: 1px solid rgba(167, 139, 250, 0.22);
+  min-width: 0;
+}
+.voice-slm.is-thinking {
+  border-color: rgba(167, 139, 250, 0.44);
+}
+.voice-slm.is-error {
+  background: rgba(244, 80, 94, 0.09);
+  border-color: rgba(244, 80, 94, 0.32);
+}
+.voice-slm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.voice-slm-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #c4b5fd;
+  min-width: 0;
+}
+.voice-slm-ctx {
+  font-family: var(--mono);
+  font-weight: 400;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-slm-run-btn {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.voice-slm-run-btn:hover {
+  background: rgba(52, 211, 153, 0.28);
+}
+.voice-slm-content {
+  min-width: 0;
+}
+.voice-slm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 48px;
+  overflow: hidden;
+}
+.voice-slm-chip {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-slm-fn {
+  color: #7dd3fc;
+  font-weight: 600;
+}
+.voice-slm-args {
+  color: #e2e8f0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.voice-slm-reply {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.voice-slm-thinking {
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.voice-slm-err-text {
+  font-size: 11.5px;
+  color: #fda4af;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-slm-exec {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-slm-exec.is-ok {
+  color: #6ee7b7;
+}
+.voice-slm-exec.is-warn {
+  color: #fcd34d;
+}
+
+@keyframes voice-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: 0.55; }
+}
+@keyframes voice-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* ── Fluid Notch Listening Border & Background Choreography ────────────────── */
+
+@property --pepper-flow-a {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+
+@property --pepper-flow-b {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 180deg;
+}
+
+@keyframes pepper-fluid-spin-a {
+  from { --pepper-flow-a: 0deg; }
+  to { --pepper-flow-a: 360deg; }
+}
+
+@keyframes pepper-fluid-spin-b {
+  from { --pepper-flow-b: 360deg; }
+  to { --pepper-flow-b: 0deg; }
+}
+
+/* Shared liquid palette: dual counter-drifting conic waves create organic fluid motion. */
+#island-fluid-halo,
+#island-fluid-bg,
+#island-fluid-inner,
+#island-fluid-border {
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  background-image:
+    conic-gradient(
+      from var(--pepper-flow-b) at 46% 54%,
+      rgba(34, 211, 238, 0.85) 0deg,
+      rgba(167, 139, 250, 0.15) 62deg,
+      rgba(244, 114, 182, 0.90) 136deg,
+      rgba(52, 211, 153, 0.20) 208deg,
+      rgba(59, 158, 255, 0.88) 280deg,
+      rgba(34, 211, 238, 0.85) 360deg
+    ),
+    conic-gradient(
+      from var(--pepper-flow-a) at 54% 48%,
+      #22d3ee 0deg,
+      #3b9eff 62deg,
+      #8b5cf6 126deg,
+      #ec4899 190deg,
+      #f59e0b 250deg,
+      #34d399 306deg,
+      #22d3ee 360deg
+    );
+  background-blend-mode: screen;
+}
+
+/* Soft outer ambient halo hugging the notch silhouette (never bleeds above y=0). */
+#island-fluid-halo {
+  position: absolute;
+  inset: 0 -6px -8px -6px;
+  z-index: 0;
+  border-radius: inherit;
+  filter: blur(11px) saturate(1.25);
+  transition: opacity 0.28s ease-out, filter 0.18s ease-out, visibility 0s linear 0.28s;
+}
+
+/* Flowing aurora background inside #island-clip (full bloom in compact & during expansion). */
+#island-fluid-bg {
+  position: absolute;
+  inset: -12px;
+  z-index: 0;
+  filter: blur(18px) saturate(1.2) brightness(0.62);
+  transition: opacity 0.42s ease-out, filter 0.2s ease-out, visibility 0s linear 0.42s;
+}
+
+/* Soft inner border bloom inside the notch rim. */
+#island-fluid-inner {
+  position: absolute;
+  inset: 0;
+  z-index: 23;
+  border-radius: inherit;
+  padding: 6px;
+  filter: blur(4px) saturate(1.2);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  transition: opacity 0.26s ease-out, visibility 0s linear 0.26s;
+}
+
+/* Crisp 2.4px flowing colorful fluid border around the notch perimeter. */
+#island-fluid-border {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  border-radius: inherit;
+  padding: 2.4px;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  transition: opacity 0.24s ease-out, filter 0.14s ease-out, visibility 0s linear 0.24s;
+}
+
+/* Active wake expansion & listening: continuous dual-wave liquid flow. */
+#island[data-voice-flow="expanding"],
+#island[data-voice-flow="listening"] {
+  animation:
+    pepper-fluid-spin-a 2.6s linear infinite,
+    pepper-fluid-spin-b 4.1s linear infinite;
+}
+
+/* Processing / Transcribing: fluid flow STOPS immediately in place. */
+#island[data-voice-flow="transcribing"] {
+  animation:
+    pepper-fluid-spin-a 2.6s linear infinite paused,
+    pepper-fluid-spin-b 4.1s linear infinite paused;
+}
+
+/* Idle / Armed / Off: detach animations completely for 0% idle GPU/CPU. */
+#island[data-voice-flow="off"] {
+  animation: none;
+}
+
+/* Reveal fluid layers whenever flow is active (expanding / listening / transcribing). */
+#island[data-voice-flow="expanding"] :is(#island-fluid-halo, #island-fluid-bg, #island-fluid-inner, #island-fluid-border),
+#island[data-voice-flow="listening"] :is(#island-fluid-halo, #island-fluid-bg, #island-fluid-inner, #island-fluid-border),
+#island[data-voice-flow="transcribing"] :is(#island-fluid-halo, #island-fluid-bg, #island-fluid-inner, #island-fluid-border) {
+  visibility: visible;
+  transition: opacity 0.24s ease-out, filter 0.14s ease-out, visibility 0s linear 0s;
+}
+
+/* 1. Wake expansion bloom (compact/hidden -> expanded): vivid flowing background + border. */
+#island[data-voice-flow="expanding"] #island-fluid-bg {
+  opacity: 0.90;
+  filter: blur(16px) saturate(1.3) brightness(0.72);
+}
+#island[data-voice-flow="expanding"] #island-fluid-border {
+  opacity: 1;
+  filter: saturate(1.3) brightness(1.12);
+}
+#island[data-voice-flow="expanding"] #island-fluid-inner {
+  opacity: 0.58;
+}
+#island[data-voice-flow="expanding"] #island-fluid-halo {
+  opacity: 0.62;
+}
+
+/* 2. Settled expanded listening: crisp vivid flowing border + voice-reactive glow, subtle bg wash. */
+#island[data-island-mode="expanded"][data-voice-flow="listening"] #island-fluid-bg {
+  opacity: calc(0.16 + var(--voice-energy, 0) * 0.22);
+}
+#island[data-island-mode="expanded"][data-voice-flow="listening"] #island-fluid-border {
+  opacity: 1;
+  filter: saturate(calc(1.15 + var(--voice-energy, 0) * 0.35))
+    brightness(calc(1.0 + var(--voice-energy, 0) * 0.22));
+}
+#island[data-island-mode="expanded"][data-voice-flow="listening"] #island-fluid-inner {
+  opacity: calc(0.36 + var(--voice-energy, 0) * 0.30);
+}
+#island[data-island-mode="expanded"][data-voice-flow="listening"] #island-fluid-halo {
+  opacity: calc(0.38 + var(--voice-energy, 0) * 0.32);
+}
+
+/* 3. Compact (or closed) notch while listening: flowing colorful fluid fills the background + border. */
+#island[data-island-mode="compact"][data-voice-flow="listening"] #island-fluid-bg,
+#island[data-island-mode="hidden"][data-voice-flow="listening"] #island-fluid-bg {
+  opacity: calc(0.78 + var(--voice-energy, 0) * 0.18);
+  filter: blur(12px) saturate(1.28) brightness(0.68);
+}
+#island[data-island-mode="compact"][data-voice-flow="listening"] #island-fluid-border,
+#island[data-island-mode="hidden"][data-voice-flow="listening"] #island-fluid-border {
+  opacity: 1;
+}
+#island[data-island-mode="compact"][data-voice-flow="listening"] #island-fluid-inner,
+#island[data-island-mode="hidden"][data-voice-flow="listening"] #island-fluid-inner {
+  opacity: 0.46;
+}
+#island[data-island-mode="compact"][data-voice-flow="listening"] #island-fluid-halo,
+#island[data-island-mode="hidden"][data-voice-flow="listening"] #island-fluid-halo {
+  opacity: calc(0.45 + var(--voice-energy, 0) * 0.25);
+}
+
+/* 4. Processing / Transcribing: flow STOPS; background clears, border dims and stays completely still. */
+#island[data-voice-flow="transcribing"] #island-fluid-bg {
+  opacity: 0;
+}
+#island[data-voice-flow="transcribing"] #island-fluid-border {
+  opacity: 0.36;
+  filter: saturate(0.55) brightness(0.85);
+}
+#island[data-voice-flow="transcribing"] #island-fluid-inner {
+  opacity: 0.12;
+}
+#island[data-voice-flow="transcribing"] #island-fluid-halo {
+  opacity: 0.14;
+}
+
+/* Translucent card surface during wake expansion so the flowing background visibly blooms behind it. */
+#island[data-voice-flow="expanding"] .voice-card {
+  background: rgba(16, 17, 22, 0.72);
+  transition: background 0.45s ease-out;
+}
+#island[data-voice-flow="listening"] .voice-card {
+  background: rgba(18, 19, 23, 0.90);
+  transition: background 0.45s ease-out;
 }

@@ -3,16 +3,13 @@
 import type { BotEmoteName, BotStateName, IslandMode, IslandViewName } from "./layout";
 import type { EyeShape } from "../mochi/engine";
 import {
-  DEFAULT_MAIN_PILL, HOST_OS, availablePills, orderPills, pillDefinition, sanitizeDeclared,
+  DEFAULT_DECLARED, DEFAULT_MAIN_PILL, HOST_OS, availablePills, orderPills, pillDefinition, sanitizeDeclared,
   toggleDeclared, type HostOs, type PillDefinition,
 } from "./pills";
-import type { CodexPlanUsage, PlanUsage } from "./plan";
-import type { ProviderId } from "./providers";
 import type { FileDiff } from "./diff";
 import type { Bindings } from "./shortcuts";
 import { DEFAULT_OUTFIT, type Outfit } from "../mochi/wardrobe";
 import { pillColor } from "./pill-colors";
-import { Spotify, musicPlaying } from "./spotify";
 
 export type AgentSource = "claudeCode" | "n8n" | "agent";
 export type PillBadge = "approval" | "finished" | "error";
@@ -97,81 +94,124 @@ export interface IntegrationInfo {
   configured: boolean;
 }
 
+export interface VoicePref {
+  enabled: boolean;
+  model: string;
+  wakeSensitivity: number;
+  livePartials: boolean;
+  idleUnloadMins: number;
+  threads: number;
+  slmEnabled?: boolean;
+  slmAutoExecute?: boolean;
+  slmBackend?: string;
+  slmBrowser?: string;
+}
+
+export const DEFAULT_VOICE_PREF: VoicePref = {
+  enabled: false,
+  model: "base.en",
+  wakeSensitivity: 0.5,
+  livePartials: true,
+  idleUnloadMins: 5,
+  threads: 4,
+  slmEnabled: true,
+  slmAutoExecute: false,
+  slmBackend: "auto",
+  slmBrowser: "auto",
+};
+
+export interface VoiceSlmCall {
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface VoiceSlmExecResult {
+  tool: string;
+  ok: boolean;
+  summary: string;
+  requiresApproval: boolean;
+}
+
+export interface VoiceSlmState {
+  captionId: number;
+  phase: "idle" | "thinking" | "done" | "error";
+  activeWindow: string;
+  backend: string;
+  rawOutput: string;
+  toolCalls: VoiceSlmCall[];
+  assistantReply: string | null;
+  latencyMs: number;
+  autoExecuted: boolean;
+  execResults: VoiceSlmExecResult[];
+  error: string | null;
+}
+
+export const DEFAULT_VOICE_SLM: VoiceSlmState = {
+  captionId: 0,
+  phase: "idle",
+  activeWindow: "Desktop",
+  backend: "",
+  rawOutput: "",
+  toolCalls: [],
+  assistantReply: null,
+  latencyMs: 0,
+  autoExecuted: false,
+  execResults: [],
+  error: null,
+};
+
+export interface VoiceViewState {
+  phase: "off" | "armed" | "listening" | "transcribing" | "error";
+  flow: "off" | "expanding" | "listening" | "transcribing";
+  energy: number;
+  personalized: boolean;
+  captionId: number;
+  caption: string;
+  final: boolean;
+  audioMs: number;
+  decodeMs: number;
+  model: string;
+  modelLoaded: boolean;
+  reason: string | null;
+  slm: VoiceSlmState;
+}
+
+export interface VoiceLogEntry {
+  id: number;
+  timestamp: number;
+  model: string;
+  audioMs: number;
+  decodeMs: number;
+  text: string;
+  slmSummary?: string;
+  slmLatencyMs?: number;
+}
+
 export interface Settings {
   soundEnabled: boolean;
   soundVolume: number;
   autoCloseInterval: number;
-  /** Hovering the island opens it all the way (off: hovering only peeks). */
   openOnHover: boolean;
-  /** Open the island for a moment when any pill finishes or hits an error. */
   alertsFromAllPills: boolean;
-  /** Date and time in the middle of the compact island. */
   showClock: boolean;
-  /** What the closed island shows at the top of the screen (see core/closed.ts). */
   closedIsland: string;
   absenceInterval: number;
-  /** Declared pills next to the main one (at most 4), in the order they were added. */
   activeIntegrations: string[];
-  /** The always-on workspace pill: VS Code, Cursor, Codex or Antigravity. */
   mainPill: string;
-  /** "primary", "cursor", or `at:<x>,<y>` for one display (logical origin). */
   screen: string;
   autostart: boolean;
   hooksInstalled: boolean;
-  /** Claude model used by the chat. */
-  model: string;
-  /** Show the Claude plan pill (5 h and weekly limits) in the island's header. */
-  showPlanInNotch: boolean;
-  /** Show the Claude plan percentage in the compact island next to the agent dots. */
-  showPlanInCompactIsland: boolean;
-  /** Coucou's status line relay is installed in Claude Code's settings. */
-  planRelayInstalled: boolean;
-  /** Show the Codex plan pill in the island's header. */
-  showCodexPlanInNotch: boolean;
-  /** Who the chat talks to (see core/providers.ts); picked in the chat view. */
-  chatProvider: ProviderId;
-  /** The model picked for each provider other than Anthropic, by provider id. */
-  chatModels: Record<string, string>;
-  /** Settings → Chat → Your AI subscriptions: each provider's switch (cli_relay.rs). */
-  chatSubscriptions: Record<string, boolean>;
-  /** Model server addresses once connected; empty means not connected. */
-  ollamaUrl: string;
-  lmstudioUrl: string;
-  customUrl: string;
-  /** Global shortcuts the user changed, by action id (see core/shortcuts.ts). */
   shortcuts: Bindings;
-  /**
-   * Mochi's outfit: "auto" (dresses for the season), "none" or an outfit id.
-   * Same raw values as the Mac's "mochiOutfit"; read it through parseOutfit.
-   */
   mochiOutfit: string;
-  /**
-   * A colour of the user's own for a pill's Mochi, by pill ID ("#RRGGBB").
-   * Empty means the catalog's colours; read it through core/pill-colors.ts.
-   * Same key and values as the Mac's "pillColors".
-   */
   pillColors: Record<string, string>;
-  /**
-   * Interface language: "" follows the system (when Coucou has its language,
-   * else English), or one of src/i18n's ten codes ("fr", "pt-BR", "zh-Hans"…).
-   */
   language: string;
-  /**
-   * The phone link for Coucou for Android is on. Rust owns it (only the switch in
-   * Settings → Android phone turns it on): whatever the page sends back is ignored.
-   */
-  phoneLink?: boolean;
-  /** The phone may chat through this computer's API keys. Rust owns it too. */
-  phoneChat?: boolean;
-  /** The phone may see session details (steps, last line, folder name, colour). Rust owns it too. */
-  phoneDetails?: boolean;
-  /** Which models the phone may use, "provider/model". Rust owns it too. */
-  phoneChatModels?: string[];
-  /** Mochi on the desktop. Rust owns it: whatever the page sends back is ignored. */
   desktopMochi?: {
     onDesktop: boolean;
     spot: { x: number; y: number; space: string } | null;
   };
+  waConfidenceThreshold?: number;
+  waVisibleCategories?: string[];
+  voice?: VoicePref;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -181,30 +221,20 @@ export const DEFAULT_SETTINGS: Settings = {
   openOnHover: false,
   alertsFromAllPills: false,
   showClock: false,
-  closedIsland: "mochi",
+  closedIsland: 'mochi',
   absenceInterval: 180,
-  activeIntegrations: [
-    "integration_resend", "integration_n8n", "integration_vercel", "integration_github",
-  ],
+  activeIntegrations: [...DEFAULT_DECLARED],
   mainPill: DEFAULT_MAIN_PILL,
-  screen: "primary",
+  screen: 'primary',
   autostart: false,
   hooksInstalled: false,
-  model: "claude-opus-5",
-  showPlanInNotch: false,
-  showPlanInCompactIsland: false,
-  planRelayInstalled: false,
-  showCodexPlanInNotch: false,
-  chatProvider: "anthropic",
-  chatModels: {},
-  chatSubscriptions: {},
-  ollamaUrl: "",
-  lmstudioUrl: "",
-  customUrl: "",
   shortcuts: {},
   mochiOutfit: DEFAULT_OUTFIT,
   pillColors: {},
-  language: "",
+  language: '',
+  waConfidenceThreshold: 0.7,
+  waVisibleCategories: ['all', 'attention', 'free', 'spam'],
+  voice: { ...DEFAULT_VOICE_PREF },
 };
 
 type Listener = () => void;
@@ -242,6 +272,22 @@ class AppState {
   noteMessage: string | null = null;
   searchResult: SearchResult | null = null;
   chatHistory: ChatMessage[] = [];
+  voice: VoiceViewState = {
+    phase: "off",
+    flow: "off",
+    energy: 0,
+    personalized: false,
+    captionId: 0,
+    caption: "",
+    final: false,
+    audioMs: 0,
+    decodeMs: 0,
+    model: "base.en",
+    modelLoaded: false,
+    reason: null,
+    slm: { ...DEFAULT_VOICE_SLM },
+  };
+  voiceLog: VoiceLogEntry[] = [];
   pendingApproval: ApprovalInfo | null = null;
   /** Requests waiting in line when another card is already up (Mac ApprovalQueue). */
   approvalQueue: ApprovalInfo[] = [];
@@ -250,14 +296,6 @@ class AppState {
 
   integrations: Record<string, IntegrationInfo> = {};
 
-  /** Claude's 5 h / weekly limits, from the status line (null until the first call). */
-  planUsage: PlanUsage | null = null;
-  /** Codex's limits, from `codex app-server` (null until it has answered). */
-  codexPlanUsage: CodexPlanUsage | null = null;
-  /** A plan card is open in place of the overview's left card. */
-  showingPlanDetail = false;
-  /** Which one: the Codex card rather than Claude's. */
-  planDetailIsCodex = false;
   /** Per-pill file diffs, in order of reception. Steps carry their ids. */
   sessionDiffs = new Map<string, FileDiff[]>();
   private sessionDiffTimers = new Map<string, number>();
@@ -303,11 +341,6 @@ class AppState {
     return this.stateOverride ?? this.focusTask?.state ?? "idle";
   }
 
-  /** Spotify plays on a declared pill: Mochi dances (Linux; never on Windows yet). */
-  get spotifyPlaying(): boolean {
-    return musicPlaying(Spotify.state, sanitizeDeclared(this.settings, this.os).activeIntegrations);
-  }
-
   get otherTasks(): AgentTask[] {
     return this.tasks.filter((t) => t.id !== this.focusId);
   }
@@ -316,7 +349,6 @@ class AppState {
     const t = this.tasks.find((x) => x.id === id);
     if (!t) return;
     this.focusId = id;
-    this.showingPlanDetail = false;
     t.pillBadge = null;
     this.notify();
   }

@@ -26,7 +26,8 @@ export type IslandViewName =
   | "wardrobe"
   | "update"
   | "whatsNew"
-  | "launch";
+  | "launch"
+  | "voice";
 
 export type BotStateName =
   | "idle"
@@ -103,6 +104,8 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   whatsNew: { height: 222, botX: 62, botY: null, botDiameter: 58, agentMode: "none" },
   // A new Claude Code session: Mochi on the left, the project and the prompt (Mac: .launch).
   launch: { height: 160, botX: 58, botY: null, botDiameter: 52, agentMode: "none" },
+  // Voice wake + Whisper live caption + FunctionGemma SLM output card.
+  voice: { height: 218, botX: 58, botY: null, botDiameter: 50, agentMode: "none" },
 };
 
 // The upload views above are only the fallback geometry. Once a file is actually

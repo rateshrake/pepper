@@ -9,9 +9,10 @@
     "preview": "vite preview",
     "test": "node --import ./tests/setup.mjs --test \"tests/**/*.test.mjs\"",
     "icons": "node scripts/gen-icons.mjs",
+    "setup:slm": "node scripts/setup-slm.mjs --gguf",
     "tauri": "tauri",
-    "predev": "cargo build --release -p coucou-hook",
-    "prebuild": "cargo build --release -p coucou-hook",
+    "predev": "node scripts/sync-music-html.mjs && node scripts/fetch-voice-models.mjs && cargo build --release -p coucou-hook",
+    "prebuild": "node scripts/sync-music-html.mjs && node scripts/fetch-voice-models.mjs && cargo build --release -p coucou-hook",
     "pack": "tauri build && node scripts/pack.mjs"
   },
   "devDependencies": {
@@ -20,6 +21,7 @@
     "vite": "^6"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2"
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2"
   }
 }

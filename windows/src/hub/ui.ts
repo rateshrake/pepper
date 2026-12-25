@@ -3,7 +3,8 @@
 
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
-import type { FlowKeyId } from "../core/flow";
+
+type FlowKeyId = string;
 
 /** Stroke icons on a 24×24 grid, standing in for the Mac's SF Symbols. */
 export const HUB_ICONS: Record<string, string> = {

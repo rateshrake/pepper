@@ -107,13 +107,9 @@ impl Agent {
     pub const ALL: &'static [Agent] = &[
         Agent::Codex,
         Agent::Copilot,
-        Agent::Muse,
         Agent::Gemini,
         Agent::Antigravity,
         Agent::Cursor,
-        Agent::OpenCode,
-        Agent::Amp,
-        Agent::Hermes,
     ];
 
     /// The `--agent` name; the pill is `agent_<id>` (PillCatalog.swift).
@@ -1306,7 +1302,7 @@ mod tests {
     #[test]
     fn only_codex_copilot_muse_and_opencode_take_approvals() {
         let with: Vec<&str> = Agent::ALL.iter().filter(|a| a.approvals()).map(|a| a.id()).collect();
-        assert_eq!(with, ["codex", "copilot", "muse", "opencode"]);
+        assert_eq!(with, ["codex", "copilot"]);
     }
 
     #[test]

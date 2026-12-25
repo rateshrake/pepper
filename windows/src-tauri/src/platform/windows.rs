@@ -37,9 +37,9 @@ use ::windows::Win32::UI::Shell::{
 use ::windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
-    IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-    GWL_EXSTYLE, GW_OWNER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    IsIconic, IsWindow, IsWindowVisible, PostMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    ShowWindow, GWL_EXSTYLE, GW_OWNER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
+    SW_SHOWNORMAL, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use super::LocalTime;
@@ -566,6 +566,159 @@ fn focus_app(exe: &str) -> bool {
         .into_iter()
         .find(|(_, owner, _)| pids.contains(owner))
         .is_some_and(|(hwnd, _, _)| bring_forward(hwnd))
+}
+
+fn friendly_app_name(exe: &str, title: &str) -> String {
+    let stem = exe
+        .trim()
+        .strip_suffix(".exe")
+        .or_else(|| exe.trim().strip_suffix(".EXE"))
+        .unwrap_or(exe.trim())
+        .to_ascii_lowercase();
+    match stem.as_str() {
+        "chrome" => "Chrome".into(),
+        "msedge" => "Edge".into(),
+        "firefox" => "Firefox".into(),
+        "brave" => "Brave".into(),
+        "code" | "code - insiders" => "VS Code".into(),
+        "windowsterminal" | "wt" | "cmd" | "powershell" | "pwsh" => "Terminal".into(),
+        "explorer" => {
+            let t = title.to_ascii_lowercase();
+            if t.is_empty() || t == "program manager" || t == "desktop" {
+                "Desktop".into()
+            } else {
+                "File Explorer".into()
+            }
+        }
+        "spotify" => "Spotify".into(),
+        "slack" => "Slack".into(),
+        "discord" => "Discord".into(),
+        "notion" => "Notion".into(),
+        "vlc" => "VLC".into(),
+        "systemsettings" => "Settings".into(),
+        "ms-teams" | "teams" => "Teams".into(),
+        "zoom" => "Zoom".into(),
+        "winword" => "Word".into(),
+        "excel" => "Excel".into(),
+        "powerpnt" => "PowerPoint".into(),
+        "notepad" => "Notepad".into(),
+        "pycharm64" => "PyCharm".into(),
+        "steam" => "Steam".into(),
+        "" => "Desktop".into(),
+        _ => {
+            let mut chars = stem.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => "Desktop".into(),
+            }
+        }
+    }
+}
+
+/// Returns `(friendly_app_name, window_title)` for the currently focused external window,
+/// skipping Pepper's own `coucou.exe` windows so Island hover/focus does not hide the user's app.
+pub fn active_external_window() -> Option<(String, String)> {
+    let procs = process_table();
+    let self_pid = std::process::id();
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(fg, Some(&mut pid as *mut u32));
+            if pid != 0 && pid != self_pid {
+                let mut buf = [0u16; 512];
+                let len = GetWindowTextW(fg, &mut buf);
+                let title = if len > 0 {
+                    String::from_utf16_lossy(&buf[..len as usize])
+                } else {
+                    String::new()
+                };
+                let exe = procs.get(&pid).map(|p| p.exe.as_str()).unwrap_or("");
+                if !exe.eq_ignore_ascii_case("coucou.exe") {
+                    return Some((friendly_app_name(exe, &title), title));
+                }
+            }
+        }
+    }
+    for (_, pid, title) in top_windows() {
+        if pid == self_pid {
+            continue;
+        }
+        let exe = procs.get(&pid).map(|p| p.exe.as_str()).unwrap_or("");
+        if exe.eq_ignore_ascii_case("coucou.exe") {
+            continue;
+        }
+        return Some((friendly_app_name(exe, &title), title));
+    }
+    None
+}
+
+/// Manages a running desktop window matching `target` (by friendly name, exe, or title).
+/// `mode` is one of `"focus"`, `"minimize"`, `"maximize"`, `"close"`.
+pub fn manage_window(target: &str, mode: &str) -> Result<String, String> {
+    let needle = target.trim().to_ascii_lowercase();
+    let procs = process_table();
+    let self_pid = std::process::id();
+    let windows = top_windows();
+
+    let hit = if needle.is_empty() || needle == "current" || needle == "active" || needle == "window" {
+        windows
+            .into_iter()
+            .find(|(_, pid, _)| *pid != self_pid && !procs.get(pid).is_some_and(|p| p.exe.eq_ignore_ascii_case("coucou.exe")))
+    } else {
+        windows.into_iter().find(|(_, pid, title)| {
+            if *pid == self_pid {
+                return false;
+            }
+            let exe = procs.get(pid).map(|p| p.exe.as_str()).unwrap_or("");
+            if exe.eq_ignore_ascii_case("coucou.exe") {
+                return false;
+            }
+            let friendly = friendly_app_name(exe, title).to_ascii_lowercase();
+            let exe_low = exe.to_ascii_lowercase();
+            let title_low = title.to_ascii_lowercase();
+            friendly == needle
+                || friendly.contains(&needle)
+                || exe_low.starts_with(&needle)
+                || title_low.contains(&needle)
+        })
+    };
+
+    let Some((raw_hwnd, pid, title)) = hit else {
+        return Err(format!("No open window matching '{target}'"));
+    };
+    let exe = procs.get(&pid).map(|p| p.exe.as_str()).unwrap_or("");
+    let label = if title.is_empty() {
+        friendly_app_name(exe, &title)
+    } else {
+        title
+    };
+    let hwnd = HWND(raw_hwnd as *mut _);
+    unsafe {
+        match mode {
+            "focus" | "switch" => {
+                if bring_forward(raw_hwnd) {
+                    Ok(format!("Focused {label}"))
+                } else {
+                    Err(format!("Could not bring '{label}' to front"))
+                }
+            }
+            "minimize" => {
+                let _ = ShowWindow(hwnd, SW_MINIMIZE);
+                Ok(format!("Minimized {label}"))
+            }
+            "maximize" => {
+                let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+                let _ = bring_forward(raw_hwnd);
+                Ok(format!("Maximized {label}"))
+            }
+            "close" => {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, ::windows::Win32::Foundation::WPARAM(0), LPARAM(0));
+                Ok(format!("Requested close for {label}"))
+            }
+            _ => Err(format!("Unknown window mode: {mode}")),
+        }
+    }
 }
 
 /// The Claude desktop app: brought forward when it runs (Claude Code's own

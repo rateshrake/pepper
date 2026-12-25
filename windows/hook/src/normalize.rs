@@ -51,6 +51,12 @@ const ARG_ALIASES: &[(&str, &str)] = &[
     ("Url", "url"),
     ("Query", "query"),
     ("Pattern", "pattern"),
+    ("Content", "content"),
+    ("Target", "old_string"),
+    ("Replacement", "new_string"),
+    ("focus", "query"),
+    ("Prompt", "prompt"),
+    ("Role", "prompt"),
 ];
 
 fn non_empty_str<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -88,6 +94,27 @@ pub fn fields(map: &mut Map<String, Value>, env: &dyn Fn(&str) -> Option<String>
             for (from, to) in ARG_ALIASES {
                 if let Some(v) = flat.get(*from).cloned() {
                     flat.insert((*to).to_string(), v);
+                }
+            }
+            // Mirror Path → file_path when file_path isn't set, so file-diff tools find it.
+            if !flat.contains_key("file_path") {
+                if let Some(p) = flat.get("path").cloned() {
+                    flat.insert("file_path".to_string(), p);
+                }
+            }
+            // Map Antigravity edit_file's Edits ([{Target, Replacement}]) → edits ([{old_string, new_string}]).
+            if let Some(Value::Array(raw_edits)) = flat.get("Edits").cloned() {
+                let mapped: Vec<Value> = raw_edits
+                    .into_iter()
+                    .filter_map(|item| {
+                        let obj = item.as_object()?;
+                        let old_s = obj.get("Target").cloned()?;
+                        let new_s = obj.get("Replacement").cloned()?;
+                        Some(serde_json::json!({ "old_string": old_s, "new_string": new_s }))
+                    })
+                    .collect();
+                if !mapped.is_empty() {
+                    flat.insert("edits".to_string(), Value::Array(mapped));
                 }
             }
             Some(flat)

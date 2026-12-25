@@ -1108,6 +1108,14 @@ fn apply_rects(gw: &impl IsA<gtk::Widget>, rects: &[(f64, f64, f64, f64)]) {
     gdk_window.input_shape_combine_region(&region, 0, 0);
 }
 
+pub fn active_external_window() -> Option<(String, String)> {
+    None
+}
+
+pub fn manage_window(_target: &str, _mode: &str) -> Result<String, String> {
+    Err("Window management is only implemented on Windows".into())
+}
+
 #[cfg(test)]
 mod claude_launch_tests {
     use super::open_claude_with;

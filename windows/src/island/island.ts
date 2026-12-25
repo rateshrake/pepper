@@ -1,8 +1,8 @@
 // The island: DOM shell, sizing animation, Mochi placement, mouse handling.
-// Mirrors IslandRootView.swift + IslandWindowController.swift.
 
 import { Tracked, Spring, clamp } from "../core/anim";
-import { Bridge, IS_TAURI, onDragDrop, type DragDropPayload } from "../core/bridge";
+import { Bridge, IS_TAURI } from "../core/bridge";
+import { isLocalApproval, resolveLocalApproval } from "../core/assistant";
 import {
   CLOSED_BOT_D, CLOSED_H, closedContent, closedIsland, closedWidth, type ClosedContent,
 } from "../core/closed";
@@ -15,45 +15,25 @@ import {
 } from "../core/layout";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
-import { SPOTIFY_ID, Spotify, islandDances } from "../core/spotify";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { Greeting } from "../mochi/greeting";
 import { createMiniBot, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
 import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
-import { UploadCanvas } from "../upload/canvas";
-import { USC, UploadSeq, uploadProgressCurve } from "../upload/sequence";
-import { dominantPct, planColor } from "../core/plan";
-import { language, t, tl } from "../i18n/i18n";
-import { claudeCompactPillVisible, closePlanCard, openPlanColor, planCardOpen } from "../views/usage";
+import { language } from "../i18n/i18n";
 import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
 import { h } from "../views/dom";
-import { buildSessionDropList, type SessionDropList } from "../views/session-drop";
-import { DROP_TEXT_RIGHT_WITH_LIST, dropTargetAt, dropTargets } from "../core/launch";
 import { IslandStateMachine } from "./fsm";
 import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
-import { Updates } from "./update";
-import { UPDATE_BLUE, showsUpdateHint } from "../whats-new/whats-new";
 
 const BOT_OVERHANG = 40;
-const UPDATE_BLUE_RGB = hexToRGB(UPDATE_BLUE);
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
-/** Extra canvas on each side of Mochi, for the witch hat's brim and the Santa hat's tip. */
 const BOT_SIDE = 24;
-/** Same margin as the Rust hit test (src-tauri/src/island.rs). */
 const HIT_MARGIN = 14;
-
-/** The views with a text field: the island takes the keyboard while one is on. */
-const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set(["prompt", "launch"]);
-
-/** The three views the drop sequence owns; leaving them stops the engine. */
-const UPLOAD_VIEWS: ReadonlySet<IslandViewName> = new Set(["upload", "uploading", "choose"]);
-
-/** Seconds between the drop and the moment the progress bar starts filling. */
-const PRE_PROGRESS = USC.T_PROG_START - USC.T_DROP;
+const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set(["prompt"]);
 
 const modeOrder = (m: IslandMode) => (m === "hidden" ? 0 : m === "compact" ? 1 : 2);
 
@@ -64,6 +44,10 @@ export class Island {
 
   private root: HTMLElement;
   private islandEl!: HTMLElement;
+  private fluidHaloEl!: HTMLElement;
+  private fluidBgEl!: HTMLElement;
+  private fluidInnerEl!: HTMLElement;
+  private fluidBorderEl!: HTMLElement;
   private clipEl!: HTMLElement;
   private contentEl!: HTMLElement;
   private viewsEl!: HTMLElement;
@@ -88,16 +72,11 @@ export class Island {
   /** The size the window was last folded to, so a new one is only sent on a change. */
   private collapsedTo = { w: 0, h: 0 };
   private countdown!: HTMLElement;
-  private compactPlan!: HTMLElement;
-  private compactPlanDot!: HTMLElement;
-  private compactPlanLabel!: HTMLElement;
   private wakeStrip!: HTMLElement;
 
   private header!: ViewHost;
   private views!: Map<IslandViewName, ViewHost>;
-  private uploadCanvas!: UploadCanvas;
   /** The sessions listed on the drop card while a file is over it. */
-  private sessionDrop!: SessionDropList;
 
   private width = new Tracked(NOTCH_W);
   private height = new Tracked(0);
@@ -124,6 +103,8 @@ export class Island {
   private wasInIsland = false;
   /** A reply is being typed in a card (WhatsApp): the island stays open. */
   private holdingOpen = false;
+  /** Voice is actively listening or processing: pause auto-close until finished. */
+  private voiceHoldingOpen = false;
   /** Last shape handed to Rust for the click-through test. */
   private pushedRect = { x: -1, y: -1, w: -1, h: -1 };
 
@@ -147,11 +128,6 @@ export class Island {
 
   /** The next reveal from hidden makes no peek (music starting, as on macOS). */
   private silentReveal = false;
-
-  /** Drop sequence bookkeeping: last tick played, and whether the ✓ has fired. */
-  private uploadTens = 0;
-  private uploadDone = false;
-  private dragLeaveTimer: number | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -204,44 +180,26 @@ export class Island {
   private build() {
     const actions: ViewActions = {
       setView: (v) => this.setView(v),
-      cancelDrop: () => this.discardDrop(),
       collapse: () => this.collapse(),
       foldApproval: () => this.foldApproval(),
       setFocus: (id) => {
         State.setFocus(id);
         Sound.play("blip");
-        // A pill with a waiting request opens on its card: going back to it
-        // after looking at another pill brings the card up again.
         const req = State.pendingApproval;
         if (req?.pillId === id) this.setView(req.questions ? "question" : "approval");
       },
       openTerminal: () => {
         const task = State.focusTask;
-        // Sessions from the Claude desktop app live there, not in a terminal.
         if (task?.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
         else void Bridge.openSession(task?.sessionId ?? null, task?.sessionCwd ?? null);
       },
-      // The ↗ button — same targets as openAgentTarget() on macOS.
       openTarget: () => {
         const task = State.focusTask;
         if (!task) return;
-        const urls: Record<string, string> = {
-          integration_resend: "https://resend.com/emails",
-          integration_vercel: "https://vercel.com/dashboard",
-          integration_github: "https://github.com/pulls",
-          integration_stripe: "https://dashboard.stripe.com/payments",
-          integration_notion: "https://notion.so",
-          integration_calcom: "https://app.cal.com/bookings",
-        };
         if (task.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
         else if (task.id === "integration_claude" || task.sessionId) {
           void Bridge.openSession(task.sessionId ?? null, task.sessionCwd ?? null);
-        } else if (task.id === "integration_n8n") void Bridge.openN8n();
-        // WhatsApp Desktop at the open conversation; WhatsApp Web when it isn't installed.
-        else if (task.id === "integration_whatsapp") void Bridge.whatsappOpenApp();
-        else if (task.id === "integration_gitea") void Bridge.openGitea();
-        else if (task.id === SPOTIFY_ID) void Bridge.spotifyOpen();
-        else if (urls[task.id]) void Bridge.openUrl(urls[task.id]);
+        }
       },
       openUrl: (url) => {
         if (url) void Bridge.openUrl(url);
@@ -251,7 +209,11 @@ export class Island {
         void Bridge.log(`decide ${d} req=${req?.requestId ?? "none"}`);
         if (!req) return;
         Sound.play(d === "deny" ? "blip" : "approve");
-        void Bridge.approvalDecision(req.requestId, d);
+        if (isLocalApproval(req.requestId)) {
+          resolveLocalApproval(req.requestId, d);
+        } else {
+          void Bridge.approvalDecision(req.requestId, d);
+        }
         this.closeApproval();
       },
       answer: (answers) => {
@@ -286,7 +248,8 @@ export class Island {
         void Bridge.saveSettings(State.settings);
         State.notify();
       },
-      openSettingsWindow: () => void Bridge.openSettingsWindow(),
+      openSettingsWindow: (page?: string) => void Bridge.openSettingsWindow(page),
+      openMusicPlayer: () => void Bridge.openMusicPlayer(),
       blip: () => Sound.play("blip"),
       chooseOutfit: (selection) => {
         if (parseOutfit(State.settings.mochiOutfit) === selection) return;
@@ -301,14 +264,8 @@ export class Island {
         State.notify();
       },
       keyboard: (on) => {
-        // The chat and launch views manage the keyboard on their own.
         if (on) void Bridge.focusWindow(true);
         else if (!TYPING_VIEWS.has(State.view) && State.mode === "expanded") void Bridge.focusWindow(false);
-      },
-      launched: () => {
-        Sound.play("send");
-        this.engine.triggerEmote("happy");
-        this.collapse();
       },
       holdOpen: (on) => {
         if (this.holdingOpen === on) return;
@@ -317,7 +274,7 @@ export class Island {
           this.fsm.pinned = true;
           this.fsm.cancelTimers();
         } else {
-          this.fsm.pinned = State.isPinned || State.pendingApproval != null;
+          this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.voiceHoldingOpen;
           if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home") this.fsm.mouseLeft();
         }
       },
@@ -333,25 +290,6 @@ export class Island {
     this.miniGrid = h("div", { id: "mini-grid" });
     this.clockEl = h("div", { id: "island-clock" });
     this.countdown = h("div", { id: "countdown" });
-    this.compactPlanDot = h("i", { class: "compact-plan-dot" });
-    this.compactPlanLabel = h("span", { class: "compact-plan-label" });
-    this.compactPlan = h(
-      "button",
-      {
-        id: "compact-plan",
-        title: tl("Claude plan usage"),
-        onmousedown: (e) => {
-          e.stopPropagation();
-        },
-        onclick: (e) => {
-          e.stopPropagation();
-          const me = e as MouseEvent;
-          if (me.button === 0) this.openClaudePlan();
-        },
-      },
-      this.compactPlanDot,
-      this.compactPlanLabel,
-    );
 
     this.header = buildHeader(actions);
     this.views = buildViews(actions, () => this.animateGeometry(false));
@@ -359,38 +297,32 @@ export class Island {
     for (const v of this.views.values()) this.viewsEl.append(v.el);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
 
-    // The drop sequence draws the card, the bar and its own Mochi. It sits under
-    // the header, which stays visible on top of it exactly as on macOS.
-    this.uploadCanvas = new UploadCanvas({
-      ask: () => {
-        State.promptContext = State.droppedFile
-          ? { kind: "file", name: State.droppedFile.name, path: State.droppedFile.path }
-          : null;
-        this.setView("prompt");
-      },
-      cancel: () => this.discardDrop(),
-    });
-    this.sessionDrop = buildSessionDropList();
-    this.uploadCanvas.el.append(this.sessionDrop.el);
+
+    this.fluidHaloEl = h("div", { id: "island-fluid-halo" });
+    this.fluidBgEl = h("div", { id: "island-fluid-bg" });
+    this.fluidInnerEl = h("div", { id: "island-fluid-inner" });
+    this.fluidBorderEl = h("div", { id: "island-fluid-border" });
 
     this.clipEl = h(
       "div",
       { id: "island-clip" },
+      this.fluidBgEl,
       this.greetingCanvas,
-      this.uploadCanvas.el,
       this.contentEl,
     );
     this.islandEl = h(
       "div",
-      { id: "island" },
+      { id: "island", "data-voice-flow": "off", "data-island-mode": "hidden" },
+      this.fluidHaloEl,
       this.clipEl,
       this.botGlow,
       this.botCanvas,
       this.miniGrid,
-      this.compactPlan,
       this.clockEl,
       this.closedEl,
       this.countdown,
+      this.fluidInnerEl,
+      this.fluidBorderEl,
     );
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -459,12 +391,12 @@ export class Island {
       restoreAlertFocus();
     }
     if (mode !== "expanded") {
-      closePlanCard();
+      
       this.engine.resetMorph();
       // Nothing can be seen of the sequence once the island is shut, and leaving
       // it running would keep the frame loop awake — the island must cost
       // nothing while hidden.
-      UploadSeq.deactivate();
+      
     }
     // Folding all the way: the closed island's width for what it will show.
     if (mode === "hidden") this.updateClosed();
@@ -475,31 +407,14 @@ export class Island {
     State.notify();
   }
 
-  /** True while the drop sequence owns the island body. */
-  private get uploadActive(): boolean {
-    return State.mode === "expanded" && UploadSeq.isActive && UPLOAD_VIEWS.has(State.view);
-  }
-
   /** Navigating out of the drop flow ends the sequence, as on macOS. */
-  private stopSequenceIfLeaving(view: IslandViewName) {
-    if (UploadSeq.isActive && !UPLOAD_VIEWS.has(view)) UploadSeq.deactivate();
-  }
+  private stopSequenceIfLeaving(_view: IslandViewName) {}
 
-  /** Click on compact plan gauge: opens the Claude plan card on the overview. */
-  openClaudePlan() {
-    Sound.resume();
-    State.lastActivity = performance.now();
-    this.fsm.userInteracted();
-    State.planDetailIsCodex = false;
-    State.showingPlanDetail = true;
-    this.fsm.forceHome();
-    this.expand("overview");
-    State.notify();
-  }
+
 
   expand(view: IslandViewName) {
     this.stopSequenceIfLeaving(view);
-    if (view !== "overview") closePlanCard();
+    
     State.view = view;
     if (State.mode !== "expanded") this.setMode("expanded");
     else this.animateGeometry(false);
@@ -509,7 +424,7 @@ export class Island {
 
   setView(view: IslandViewName) {
     this.stopSequenceIfLeaving(view);
-    if (view !== "overview") closePlanCard();
+    
     if (State.mode !== "expanded") {
       this.fsm.forceHome();
       State.view = view;
@@ -540,23 +455,37 @@ export class Island {
 
   /** Alert from the hook server: open on this view. Pinned alerts never auto-close. */
   alert(view: IslandViewName) {
-    this.fsm.pinned = State.isPinned;
+    this.fsm.pinned = State.isPinned || this.holdingOpen || this.voiceHoldingOpen;
     this.fsm.forceHome();
     this.expand(view);
   }
 
-  /** A new Coucou waits and Mochi has nothing else to say (he is blue). */
-  private updateHintOn(): boolean {
-    return !State.paused && showsUpdateHint(Updates.waiting(), State.effectiveState, State.pendingApproval != null);
+  /** Keeps the island from auto-collapsing mid-utterance while voice is listening/processing. */
+  setVoiceHold(on: boolean) {
+    if (this.voiceHoldingOpen === on) return;
+    this.voiceHoldingOpen = on;
+    if (on) {
+      this.fsm.pinned = true;
+      this.fsm.cancelTimers();
+    } else {
+      this.fsm.pinned = State.isPinned || State.pendingApproval != null || this.holdingOpen;
+      if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home") this.fsm.mouseLeft();
+    }
   }
 
+  /** Updates the live voice-energy CSS var without triggering a full DOM sync. */
+  setVoiceEnergy(energy: number) {
+    this.islandEl.style.setProperty("--voice-energy", String(energy));
+  }
+
+  /** A new Coucou waits and Mochi has nothing else to say (he is blue). */
   /**
    * What a click or a hover opens on: while Mochi is blue, the new version
    * ("Coucou X is out", Update now); otherwise the usual view. A waiting
    * permission or question always comes first.
    */
   private openingView(): IslandViewName {
-    return this.updateHintOn() ? "update" : State.defaultView();
+    return State.defaultView();
   }
 
   reveal() {
@@ -574,7 +503,7 @@ export class Island {
   toggleWardrobe() {
     if (State.paused || State.mode === "hidden") return;
     // The greeting and the drop sequence draw a Mochi of their own.
-    if (State.mode === "expanded" && (State.view === "greeting" || this.uploadActive)) return;
+    if (State.mode === "expanded" && (State.view === "greeting" )) return;
     if (State.mode === "expanded" && State.view === "wardrobe") this.setView(State.defaultView());
     else this.setView("wardrobe");
   }
@@ -643,7 +572,7 @@ export class Island {
   flyOutOrHome() {
     // The greeting and the drop sequence draw a Mochi of their own: he stays
     // for them, as he does for a drag (canDragOut).
-    const busy = State.mode === "expanded" && (State.view === "greeting" || this.uploadActive);
+    const busy = State.mode === "expanded" && (State.view === "greeting" );
     if (busy && !State.mochiOnDesktop) return;
     this.desktop.flyOutOrHome();
   }
@@ -651,199 +580,6 @@ export class Island {
   /** Ctrl+O / Ctrl+E go to the view on screen. */
   viewCommand(command: ViewCommand) {
     this.views.get(State.view)?.command?.(command);
-  }
-
-  // ── File drop ───────────────────────────────────────────────────────────────
-
-  private onDragDrop(e: DragDropPayload) {
-    if (e.type !== "over") void Bridge.log(`drag ${e.type} ${e.paths?.length ?? 0} file(s)`);
-    if (State.paused) return;
-    if (this.dragLeaveTimer != null && e.type !== "leave") {
-      window.clearTimeout(this.dragLeaveTimer);
-      this.dragLeaveTimer = null;
-    }
-    // Tauri's own drag events say where the pointer is (Linux, where the page
-    // hears no mouse during a drag); Windows has the cursor poll (onCursor).
-    if (e.position && e.type !== "leave") {
-      const dpr = window.devicePixelRatio || 1;
-      const rect = this.islandRect();
-      this.updateDropTarget(e.position.x / dpr - rect.x, e.position.y / dpr - rect.y);
-    }
-    switch (e.type) {
-      case "enter":
-      case "over": {
-        if (State.fileDragOver) return;
-        State.fileDragOver = true;
-        this.engine.animateMorph(1);
-        // enterZone must run before the island expands, so the sequence is
-        // already active by the time the view becomes `upload`.
-        UploadSeq.enterZone(State.mouseInIsland.x, State.mouseInIsland.y);
-        this.alert("upload");
-        break;
-      }
-      case "leave": {
-        State.dropSessionTarget = null;
-        if (!State.fileDragOver) return;
-        State.fileDragOver = false;
-        this.engine.animateMorph(0);
-        // The island stays open briefly for recovery, but auto-exits upload mode
-        // if the drop occurred outside or the drag was aborted.
-        UploadSeq.exitZone();
-        State.notify();
-        if (this.dragLeaveTimer != null) window.clearTimeout(this.dragLeaveTimer);
-        this.dragLeaveTimer = window.setTimeout(() => {
-          this.dragLeaveTimer = null;
-          if (!State.fileDragOver && State.view === "upload") {
-            this.engine.animateMorph(0);
-            this.setView(State.defaultView());
-            if (!this.wasInIsland) {
-              this.fsm.mouseLeft();
-            }
-          }
-        }, 800);
-        break;
-      }
-      case "drop": {
-        State.fileDragOver = false;
-        // Let go over one of the sessions on the drop card: into its prompt.
-        const target = State.dropSessionTarget;
-        State.dropSessionTarget = null;
-        if (target && e.paths?.length) {
-          this.dropIntoSession(target, e.paths);
-          return;
-        }
-        const path = e.paths?.[0];
-        if (!path) {
-          this.engine.animateMorph(0);
-          this.setView(State.defaultView());
-          return;
-        }
-        this.swallow(path);
-        break;
-      }
-    }
-  }
-
-  /** The session pill under the pointer on the drop card (island points), if any. */
-  private updateDropTarget(x: number, y: number) {
-    const targets = State.view === "upload" && State.fileDragOver && !UploadSeq.dropped ? dropTargets(State.tasks) : [];
-    const i = targets.length > 0 ? dropTargetAt(x, y, targets.length) : null;
-    State.dropSessionTarget = i == null ? null : targets[i].id;
-  }
-
-  /**
-   * A file let go over a session on the drop card (SessionDrop.send): the
-   * island folds, Rust brings the session's window forward and pastes the
-   * paths there. When it can only copy them, a note says so.
-   */
-  private dropIntoSession(taskId: string, paths: string[]) {
-    const task = State.tasks.find((x) => x.id === taskId);
-    UploadSeq.deactivate();
-    this.engine.animateMorph(0);
-    this.setView(State.defaultView());
-    this.collapse();
-    if (!task?.sessionId) return;
-    void Bridge.log(`drop: ${paths.length} file(s) into ${task.name}`);
-    void Bridge.dropIntoSession(task.sessionId, task.sessionCwd ?? null, paths).then((outcome) => {
-      if (outcome === "pasted") {
-        Sound.play("send");
-        this.engine.triggerEmote("happy");
-        return;
-      }
-      Sound.play("error");
-      if (outcome !== "copied") return;
-      State.noteMessage = t("Copied: paste it into the session's terminal.");
-      this.alert("note");
-      window.setTimeout(() => {
-        if (State.mode === "expanded" && State.view === "note") this.collapse();
-      }, 4000);
-    });
-  }
-
-  /**
-   * Mochi eats the file. Nothing here waits on the file system: the copy into
-   * the inbox runs in the background and swaps the path in when it lands, so a
-   * slow disk can never stall the animation — same as FileDropHandler on macOS.
-   */
-  private swallow(path: string) {
-    const name = path.split(/[\\/]/).pop() || "file";
-    State.droppedFile = { name, path };
-    State.promptContext = { kind: "file", name, path };
-    State.chatHistory = [];
-    void Bridge.chatReset();
-
-    UploadSeq.performDrop(State.uploadDuration);
-    this.uploadTens = 0;
-    this.uploadDone = false;
-
-    this.engine.gulp();
-    Sound.play("approve");
-    this.engine.triggerEmote("happy");
-    this.engine.animateMorph(0);
-
-    State.uploadProgress = 0;
-    this.setView("uploading");
-    this.ensureRunning();
-
-    void Bridge.ingestFile(path)
-      .then((file) => {
-        // Cancelled (or replaced by another drop) while the copy was running.
-        if (State.droppedFile?.path !== path) return;
-        State.droppedFile = { name: file.name, path: file.path };
-        State.promptContext = { kind: "file", name: file.name, path: file.path };
-        State.notify();
-      })
-      .catch((err) => {
-        if (State.droppedFile?.path !== path) return;
-        UploadSeq.deactivate();
-        State.noteMessage = String(err).replace(/^Error:\s*/, "");
-        this.engine.animateMorph(0);
-        this.setView("note");
-        Sound.play("error");
-        window.setTimeout(() => {
-          // Only the note still on screen: setView would reopen a folded island
-          // and replace a view the user opened since.
-          if (State.mode === "expanded" && State.view === "note") this.setView(State.defaultView());
-        }, 2400);
-      });
-  }
-
-  /** "Cancel" on the dropped file: forget it, so the chat does not pick it up. */
-  private discardDrop() {
-    State.droppedFile = null;
-    State.promptContext = null;
-    this.setView(State.defaultView());
-  }
-
-  /**
-   * Sounds and view changes hung off the canvas timeline: a `tick` every 10 %,
-   * the ✓ chime when the bar completes, then `choose` once Mochi has grown back.
-   */
-  private stepSequence() {
-    const since = UploadSeq.sinceDrop();
-    if (since == null) return;
-    const dur = State.uploadDuration;
-    const p = Math.max(0, Math.min(1, (since - PRE_PROGRESS) / dur));
-
-    // The bar and the percentage follow the same eased curve as Mochi.
-    State.uploadProgress = uploadProgressCurve(p);
-    if (State.view === "uploading") this.views.get("uploading")?.sync();
-
-    const tens = Math.floor(p * 10);
-    if (tens > this.uploadTens && tens < 10) {
-      this.uploadTens = tens;
-      Sound.play("tick");
-    }
-
-    if (!this.uploadDone && since >= PRE_PROGRESS + dur) {
-      this.uploadDone = true;
-      Sound.play("approve");
-      this.engine.triggerEmote("happy");
-    }
-    // The extra second is the grow-back, after which the choose card is up.
-    if (since >= PRE_PROGRESS + dur + 1 && State.view === "uploading") {
-      this.setView("choose");
-    }
   }
 
   // ── Geometry ────────────────────────────────────────────────────────────────
@@ -893,7 +629,6 @@ export class Island {
     this.miniGrid.style.top = `${hh / 2 - 14.5}px`;
     this.clockEl.style.height = `${hh}px`;
     this.greetingCanvas.style.left = `${(w - EXPANDED_W) / 2}px`;
-    this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
 
     const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
     const rect = { x: (viewportW - w) / 2, y: 0, w, h: hh };
@@ -986,13 +721,10 @@ export class Island {
    */
   private updateClosed() {
     const style = closedIsland(State.settings.closedIsland);
-    const track = Spotify.state.track;
     const content: ClosedContent | null = State.mode === "hidden" || this.collapsed
       ? closedContent(style, {
         now: new Date(),
         locale: language(),
-        planUsage: State.planUsage,
-        music: State.spotifyPlaying && track ? { title: track.title, artist: track.artist } : null,
       })
       : null;
     const key = content ? `${style}|${content.text}|${content.dot ?? ""}|${content.note}` : style;
@@ -1095,7 +827,6 @@ export class Island {
       State.lastActivity = performance.now();
     });
 
-    void onDragDrop((e) => this.onDragDrop(e));
 
     // Outside Tauri (plain browser) drive the cursor from DOM events so the
     // island can be inspected with `npm run dev`.
@@ -1139,10 +870,6 @@ export class Island {
 
     // Windows sends no cursor position with an OLE drag, so the drop sequence is
     // fed from the Win32 cursor poll instead — it runs throughout the drag.
-    if (UploadSeq.isActive && !UploadSeq.dropped) {
-      UploadSeq.updateCursor(State.mouseInIsland.x, State.mouseInIsland.y);
-      this.updateDropTarget(State.mouseInIsland.x, State.mouseInIsland.y);
-    }
 
     const inIsland =
       x >= rect.x - HIT_MARGIN && x <= rect.x + rect.w + HIT_MARGIN &&
@@ -1180,7 +907,7 @@ export class Island {
   /** The greeting and the drop sequence draw a Mochi of their own: not that one. */
   private canDragOut(): boolean {
     if (State.mode === "hidden" || !this.desktop.canPickUp()) return false;
-    return !(State.mode === "expanded" && (State.view === "greeting" || this.uploadActive));
+    return !(State.mode === "expanded" && (State.view === "greeting" ));
   }
 
   private isBotHit(x: number, y: number): boolean {
@@ -1286,37 +1013,20 @@ export class Island {
       this.drawBot(dt);
     }
 
-    const uploadActive = this.uploadActive;
-    // A file over the drop card: the sessions it could go to, on the right.
-    const listing = uploadActive && State.view === "upload" && State.fileDragOver && !UploadSeq.dropped;
-    this.sessionDrop.sync(listing);
-    this.uploadCanvas.textRight = listing && dropTargets(State.tasks).length > 0 ? DROP_TEXT_RIGHT_WITH_LIST : this.uploadCanvas.defaultTextRight;
-    if (uploadActive) this.uploadCanvas.draw(UploadSeq.frame(), nowMs / 1000);
-    this.uploadCanvas.el.classList.toggle("on", uploadActive);
-    this.viewsEl.classList.toggle("hidden-by-upload", uploadActive);
-
     tickMiniBots(dt);
     // A ticker scroll that loses its frames freezes mid-way, rows overlapping.
     const viewAnimating = this.views.get(State.view)?.tick?.(nowMs) === true;
-    if (UploadSeq.isActive) this.stepSequence();
     this.updateCountdown(nowMs);
 
-    // Nothing is drawn while the island is hidden, so nothing may keep the loop
-    // alive either. This used to read `... || this.engine.busy || State.mode !==
-    // "hidden"`, and engine.busy is permanently true for any state with a
-    // looping animation — breathing, ratelimit sweat, sleeping z's, the search
-    // sweep — so a hidden island went on burning frames in exactly the states it
-    // spends most of its life in. Geometry still has to finish retracting.
     const settling =
       this.width.animating || this.height.animating || this.radius.animating;
     const botMoving = !this.botCx.settled || !this.botCy.settled || !this.botSize.settled;
-    // Closed, only the folding — and Mochi reaching his place in the closed island.
     const busy = State.mode === "hidden"
       ? settling || (closedIsland(State.settings.closedIsland) === "mochi" &&
         (botMoving || nowMs < this.closedAwakeUntil))
       : settling ||
         !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-        greetingActive || this.engine.busy || UploadSeq.isActive || viewAnimating;
+        greetingActive || this.engine.busy || viewAnimating;
 
     if (busy) {
       requestAnimationFrame(this.frame);
@@ -1340,10 +1050,10 @@ export class Island {
     // The drop canvas draws its own Mochi; two of them would overlap. Out on the
     // desktop, he isn't here at all.
     const away = State.mochiOnDesktop;
-    const visible = p.opacity > 0 && !greetingActive && !this.uploadActive && !away;
+    const visible = p.opacity > 0 && !greetingActive  && !away;
     this.botCanvas.style.opacity = visible ? "1" : "0";
 
-    if (State.mode === "expanded" && State.view !== "uploading" && !greetingActive && !this.uploadActive && !away) {
+    if (State.mode === "expanded" && State.view !== "uploading" && !greetingActive  && !away) {
       const d = p.diameter;
       const color = botGlowColor(State.effectiveState);
       this.botGlow.style.display = "block";
@@ -1383,15 +1093,8 @@ export class Island {
     const focus = State.focusTask;
     // A new Coucou waits: over an idle or sleeping Mochi, the blue and the arrow
     // badge (whats-new.ts). Anything Mochi has to say comes first.
-    this.engine.setUpdateHint(this.updateHintOn() ? UPDATE_BLUE_RGB : null);
-    // While a plan card is open Mochi wears the plan's colour, like its pill.
-    this.engine.bodyColor = planCardOpen()
-      ? hexToRGB(openPlanColor())
-      : this.engine.showsUpdateHint
-        ? UPDATE_BLUE_RGB
-        : focus?.isIntegration
-          ? hexToRGB(focus.color)
-          : null;
+    this.engine.setUpdateHint(null);
+    this.engine.bodyColor = focus?.isIntegration ? hexToRGB(focus.color) : null;
     this.engine.particleOverhang = BOT_OVERHANG;
     this.engine.lookX = this.lookX();
     this.engine.lookY = this.lookY();
@@ -1413,15 +1116,7 @@ export class Island {
     const showOutfit = mainFocused || State.mode !== "expanded" || inWardrobe;
     const outfit = State.wardrobePreview ?? this.seasons.get(parseOutfit(State.settings.mochiOutfit));
     this.engine.setOutfit(showOutfit ? outfit : "none", !inWardrobe);
-    // Dances while music plays: always in the compact island, expanded only on
-    // the music pill's card (BotCanvasView, macOS). Asked every frame.
-    this.engine.setDancing(islandDances({
-      music: State.spotifyPlaying,
-      state: State.effectiveState,
-      mode: State.mode,
-      view: State.view,
-      focusId: State.focusTask?.id,
-    }));
+    this.engine.setDancing(false);
 
     this.engine.update(dt);
     // Cleared in device pixels, the whole canvas. At a fractional scale (150 %)
@@ -1472,11 +1167,17 @@ export class Island {
     const expanded = State.mode === "expanded";
     const greetingActive = expanded && State.view === "greeting";
 
+    this.islandEl.dataset.voiceFlow = State.voice.flow;
+    this.islandEl.dataset.islandMode = State.mode;
+    if (State.voice.flow !== "listening") {
+      this.islandEl.style.setProperty("--voice-energy", "0");
+    }
+
     const live = expanded && !greetingActive;
     this.contentEl.style.opacity = live ? "1" : "0";
     // While the drop sequence owns the body its buttons are painted on the canvas
     // underneath, so only the header may keep taking clicks up here.
-    this.contentEl.style.pointerEvents = live && !this.uploadActive ? "auto" : "none";
+    this.contentEl.style.pointerEvents = live  ? "auto" : "none";
     this.header.el.style.pointerEvents = live ? "auto" : "none";
     this.greetingCanvas.style.display = greetingActive ? "block" : "none";
 
@@ -1523,18 +1224,6 @@ export class Island {
       }
     }
 
-    // Compact Claude plan indicator
-    const showPlan = claudeCompactPillVisible();
-    this.compactPlan.style.opacity = showPlan ? "1" : "0";
-    this.compactPlan.style.pointerEvents = showPlan ? "auto" : "none";
-    if (showPlan) {
-      const others = State.otherTasks.slice(0, 4);
-      this.compactPlan.style.right = others.length > 0 ? "58px" : "20px";
-      const pct = dominantPct(State.planUsage);
-      const color = planColor(pct);
-      this.compactPlan.style.setProperty("--plan", color);
-      this.compactPlanLabel.textContent = pct != null ? `${Math.round(pct)}%` : "—";
-    }
 
     this.updateClock();
 
